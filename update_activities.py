@@ -26,21 +26,11 @@ def delete_expired_activities():
 
 
 def call_gemini_api(prompt):
-    """Автоматически выбирает рабочий адрес для ключей AQ. и AIza."""
-    vertex_urls = [
-        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
-        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent",
+    """Вызывает актуальную модель gemini-3.5-flash-lite (с резервом)."""
+    urls = [
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
     ]
-    aistudio_urls = [
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
-    ]
-
-    urls = (
-        (vertex_urls + aistudio_urls)
-        if GEMINI_API_KEY.startswith("AQ.")
-        else (aistudio_urls + vertex_urls)
-    )
 
     payload_with_search = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
