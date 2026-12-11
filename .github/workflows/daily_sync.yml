@@ -17,6 +17,6 @@ jobs:
       - name: Run NexUp catalog updater
         env:
           GEMINI_API_KEY: ${{ secrets.HEYOO }}
-          SUPABASE_URL: ${{ secrets.HEY }}
+          SUPABASE_URL: "https://iyxadsquwlbogmhesalh.supabase.co"
           SUPABASE_SERVICE_KEY: ${{ secrets.HAI }}
         run: python update_activities.py
