@@ -25,17 +25,54 @@ def delete_expired_activities():
     print(f"[Cleanup] HTTP {res.status_code}")
 
 
-def fetch_new_activities_with_gemini():
-    """Ищет актуальные активности через Gemini API + Google Search."""
-    endpoint = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        "gemini-2.5-flash:generateContent"
+def call_gemini_api(prompt):
+    """Автоматически выбирает рабочий адрес для ключей AQ. и AIza."""
+    vertex_urls = [
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent",
+    ]
+    aistudio_urls = [
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+    ]
+
+    urls = (
+        (vertex_urls + aistudio_urls)
+        if GEMINI_API_KEY.startswith("AQ.")
+        else (aistudio_urls + vertex_urls)
     )
-    gemini_headers = {
-        "Content-Type": "application/json",
-        "x-goog-api-key": GEMINI_API_KEY,
+
+    payload_with_search = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "tools": [{"google_search": {}}],
+        "generationConfig": {"temperature": 0.3},
+    }
+    payload_plain = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.3},
     }
 
+    last_error = ""
+    for base_url in urls:
+        for mode, payload in [("search", payload_with_search), ("plain", payload_plain)]:
+            res = requests.post(
+                base_url,
+                params={"key": GEMINI_API_KEY},
+                headers={"Content-Type": "application/json"},
+                json=payload,
+                timeout=90,
+            )
+            if res.ok:
+                print(f"[Gemini] OK via {base_url} ({mode})")
+                return res.json()
+            last_error = f"{base_url} ({mode}) -> HTTP {res.status_code}: {res.text[:300]}"
+            print(f"[Gemini] Retry: {last_error}")
+
+    raise RuntimeError(f"Все попытки Gemini API не удались. Последняя: {last_error}")
+
+
+def fetch_new_activities_with_gemini():
+    """Ищет актуальные активности через Gemini API."""
     prompt = f"""
 Сегодня {TODAY}. Найди в интернете 15 РЕАЛЬНЫХ, актуальных олимпиад, хакатонов, конкурсов, научных программ или стажировок для школьников и студентов (13–22 лет) с открытой регистрацией и дедлайном СТРОГО ПОСЛЕ {TODAY}.
 Включи разнообразие предметов: Физика, Математика, Астрономия, Биология, Химия, Информатика, Программирование, Искусственный интеллект, Экономика, История, Литература, Инженерия, Дизайн, Предпринимательство.
@@ -73,15 +110,7 @@ def fetch_new_activities_with_gemini():
 }}
 """
 
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "tools": [{"google_search": {}}],
-        "generationConfig": {"temperature": 0.3},
-    }
-
-    res = requests.post(endpoint, headers=gemini_headers, json=payload, timeout=90)
-    res.raise_for_status()
-    data = res.json()
+    data = call_gemini_api(prompt)
 
     parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
     raw_text = "".join(p.get("text", "") for p in parts).strip()
