@@ -5,9 +5,9 @@ import os
 import re
 import requests
 
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
-SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
+GEMINI_API_KEY = "".join(os.environ["GEMINI_API_KEY"].split())
+SUPABASE_URL = "".join(os.environ["SUPABASE_URL"].split()).rstrip("/")
+SUPABASE_SERVICE_KEY = "".join(os.environ["SUPABASE_SERVICE_KEY"].split())
 
 TODAY = datetime.date.today().isoformat()
 
