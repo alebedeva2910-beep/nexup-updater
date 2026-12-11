@@ -16,7 +16,7 @@ jobs:
       - run: pip install requests
       - name: Run NexUp catalog updater
         env:
-          GEMINI_API_KEY: ${{ secrets.HEYOO }}
+          GEMINI_API_KEY: ${{ secrets.HAI }}
           SUPABASE_URL: "https://iyxadsquwlbogmhesalh.supabase.co"
-          SUPABASE_SERVICE_KEY: ${{ secrets.HAI }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.HEYOO }}
         run: python update_activities.py
