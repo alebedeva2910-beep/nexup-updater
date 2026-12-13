@@ -1,0 +1,29 @@
+{
+  "urls": {
+    "olymp.hse.ru/mくてe": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "neerc.ifmo.ru/school/team": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "konkurs.sochisirius.ru": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    }
+  },
+  "cursor": 86
+}
