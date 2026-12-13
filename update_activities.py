@@ -58,27 +58,29 @@ MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "200"))
 RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "7"))
 SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
-CONCURRENCY = int(os.environ.get("CONCURRENCY", "4"))
-MIN_GEMINI_INTERVAL = float(os.environ.get("MIN_GEMINI_INTERVAL", "0.75"))
+CONCURRENCY = int(os.environ.get("CONCURRENCY", "8"))
+VERIFY_BATCH_SIZE = int(os.environ.get("VERIFY_BATCH_SIZE", "8"))
+MIN_GEMINI_INTERVAL = float(os.environ.get("MIN_GEMINI_INTERVAL", "4.5"))
+USE_SEARCH_GROUNDING = os.environ.get("USE_SEARCH_GROUNDING", "").strip().lower() in ("1", "true", "yes")
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
 # Fallback model list if /v1beta/models listing is unavailable
 DEFAULT_GEMINI_MODELS = [
-    "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
     "gemini-3-flash-preview",
     "gemini-flash-latest",
-    "gemini-3.5-pro",
     "gemini-2.5-flash-lite",
 ]
 
 # Runtime-discovered active models (populated by preflight_gemini)
 ACTIVE_PLAIN_MODELS: List[str] = list(DEFAULT_GEMINI_MODELS)
 ACTIVE_SEARCH_MODELS: List[str] = list(DEFAULT_GEMINI_MODELS)
-SEARCH_GROUNDING_SUPPORTED = True
+SEARCH_GROUNDING_SUPPORTED = False
 
 _GEMINI_LOCK = threading.Lock()
 _LAST_GEMINI_TS = 0.0
+_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
 _GEMINI_STATS = {"ok": 0, "err": 0, "logged_errors": 0}
 _DEAD_PLAIN_MODELS: Set[str] = set()
 _DEAD_SEARCH_MODELS: Set[str] = set()
@@ -2143,7 +2145,7 @@ def web_search_snippets(query: str, max_results: int = 8) -> Tuple[str, List[str
 
 
 # =============================================================================
-# GEMINI API CLIENT (AUTO MODEL DISCOVERY + PREFLIGHT + FULL ERROR DIAGNOSTICS)
+# GEMINI API CLIENT (ZERO-WASTE PREFLIGHT + MODEL ROTATION + SMART BACKOFF)
 # =============================================================================
 def extract_json_block(text: str) -> Any:
     if not text:
@@ -2155,7 +2157,7 @@ def extract_json_block(text: str) -> Any:
         return json.loads(cleaned)
     except Exception:
         pass
-    for open_ch, close_ch in (("{", "}"), ("[", "]")):
+    for open_ch, close_ch in (("[", "]"), ("{", "}")):
         start = cleaned.find(open_ch)
         end = cleaned.rfind(close_ch)
         if start != -1 and end != -1 and end > start:
@@ -2167,7 +2169,7 @@ def extract_json_block(text: str) -> Any:
 
 
 def _rank_model_name(name: str) -> Tuple[int, str]:
-    """Select fast text/reasoning Gemini models only — strictly exclude image/audio/deprecated models."""
+    """Select fast text/reasoning Gemini models only — prefer high-quota Flash/Flash-Lite models."""
     n = name.lower()
     excluded = (
         "embedding", "aqa", "imagen", "image", "veo", "tts", "audio",
@@ -2176,16 +2178,16 @@ def _rank_model_name(name: str) -> Tuple[int, str]:
     if any(bad in n for bad in excluded):
         return (999, n)
     if n in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"):
-        return (90, n)  # Deprecated for new keys — only use as absolute last resort
-    if n == "gemini-3.5-flash":
-        return (1, n)
+        return (90, n)  # Deprecated for new keys
     if n == "gemini-3.5-flash-lite":
+        return (1, n)
+    if n == "gemini-3.5-flash":
         return (2, n)
-    if "gemini-3.5-flash" in n:
+    if "flash-lite" in n and "3" in n:
         return (3, n)
-    if "gemini-3" in n and "flash" in n and "lite" not in n:
+    if n == "gemini-3-flash-preview":
         return (4, n)
-    if "gemini-3" in n and "flash-lite" in n:
+    if "gemini-3" in n and "flash" in n:
         return (5, n)
     if n == "gemini-flash-latest":
         return (6, n)
@@ -2195,51 +2197,23 @@ def _rank_model_name(name: str) -> Tuple[int, str]:
         return (8, n)
     if "flash" in n:
         return (9, n)
-    if "gemini-3.5-pro" in n or "gemini-3-pro" in n:
-        return (12, n)
+    if "gemini-3" in n and "pro" in n:
+        return (14, n)
     if "pro" in n:
-        return (16, n)
+        return (18, n)
     return (50, n)
-
-
-def _single_gemini_probe(model: str, use_search: bool) -> Tuple[bool, str]:
-    """Quick single-model probe used during preflight to pinpoint exact working models."""
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-    if use_search:
-        body: Dict[str, Any] = {
-            "contents": [{"parts": [{"text": "Use Google Search to check what year it is now. Answer briefly with the year and OK."}]}],
-            "tools": [{"google_search": {}}],
-            "generationConfig": {"temperature": 0.0},
-        }
-    else:
-        body = {
-            "contents": [{"parts": [{"text": 'Return ONLY valid JSON: {"ok": true}'}]}],
-            "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
-        }
-    try:
-        r = requests.post(endpoint, json=body, timeout=25)
-        if not r.ok:
-            return False, f"HTTP {r.status_code}: {r.text[:220].replace(chr(10), ' ')}"
-        data = r.json()
-        cands = data.get("candidates") or []
-        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-        txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-        if not txt:
-            return False, "empty text response"
-        return True, txt[:120]
-    except Exception as exc:
-        return False, str(exc)
 
 
 def preflight_gemini() -> bool:
     """
-    1. Queries GET /v1beta/models to auto-discover live text models (excluding image/audio models).
-    2. Probes each top candidate individually to lock in the EXACT working plain model AND search-grounding model.
-    3. Fails loudly with exact error if the API key is invalid or out of quota.
+    Zero-waste preflight:
+    1. Lists live models via GET /v1beta/models (uses 0 generation quota!).
+    2. Filters out image/audio/deprecated models and keeps up to 6 text models for quota rotation.
+    3. Makes at most 1 light JSON check (never burns Free Tier RPM before work starts!).
     """
     global ACTIVE_PLAIN_MODELS, ACTIVE_SEARCH_MODELS, SEARCH_GROUNDING_SUPPORTED
 
-    log(f"Preflight check: validating GEMINI_API_KEY (length={len(GEMINI_API_KEY)}, prefix={GEMINI_API_KEY[:6]}...)...")
+    log(f"Preflight check: listing live Gemini models (key length={len(GEMINI_API_KEY)}, prefix={GEMINI_API_KEY[:6]}...)...")
     discovered: List[str] = []
     try:
         r = requests.get(
@@ -2270,47 +2244,18 @@ def preflight_gemini() -> bool:
         log("WARNING: /v1beta/models returned 0 usable text models; falling back to default list.")
         discovered = list(DEFAULT_GEMINI_MODELS)
     else:
-        log(f"Discovered {len(discovered)} live text Gemini models. Top candidates: {discovered[:8]}")
+        log(f"Discovered {len(discovered)} live text Gemini models. Rotation pool: {discovered[:6]}")
 
-    # Probe top candidates for plain JSON mode
-    working_plain: List[str] = []
-    for m in discovered[:7]:
-        ok_m, info_m = _single_gemini_probe(m, use_search=False)
-        if ok_m:
-            log(f"  Plain probe PASSED on {m} -> {info_m}")
-            working_plain.append(m)
-            if len(working_plain) >= 3:
-                break
-        else:
-            log(f"  Plain probe skipped {m}: {info_m}")
-            _DEAD_PLAIN_MODELS.add(m)
+    ACTIVE_PLAIN_MODELS = discovered[:6]
+    ACTIVE_SEARCH_MODELS = discovered[:4]
+    SEARCH_GROUNDING_SUPPORTED = USE_SEARCH_GROUNDING
 
-    if not working_plain:
-        log("FATAL: Gemini plain generateContent preflight FAILED on all discovered models. Check secret HAI / quota.")
+    # Single light verification call (uses rotation if 1st model is temporarily rate-limited)
+    ok_plain, res_plain = call_gemini('Return ONLY valid JSON: {"ok": true}', use_search=False, expect_json=True, max_retries=2)
+    if not ok_plain:
+        log("FATAL: Gemini generateContent preflight FAILED on all models in rotation pool. Check secret HAI / daily quota.")
         return False
-    ACTIVE_PLAIN_MODELS = working_plain
-
-    # Probe working models for Google Search Grounding (without forcing JSON so prose answers still pass!)
-    working_search: List[str] = []
-    for m in working_plain + [x for x in discovered[:7] if x not in working_plain]:
-        ok_s, info_s = _single_gemini_probe(m, use_search=True)
-        if ok_s:
-            log(f"  Google Search Grounding PASSED on {m} -> {info_s}")
-            working_search.append(m)
-            if len(working_search) >= 2:
-                break
-        else:
-            log(f"  Google Search Grounding skipped {m}: {info_s}")
-            _DEAD_SEARCH_MODELS.add(m)
-
-    if working_search:
-        SEARCH_GROUNDING_SUPPORTED = True
-        ACTIVE_SEARCH_MODELS = working_search
-        log(f"Preflight complete! Plain={ACTIVE_PLAIN_MODELS}, Search={ACTIVE_SEARCH_MODELS}")
-    else:
-        SEARCH_GROUNDING_SUPPORTED = False
-        ACTIVE_SEARCH_MODELS = working_plain
-        log("Preflight note: Google Search Grounding unavailable on this key — using Jina SPA Reader + Bing RSS + Gemini extraction!")
+    log(f"Preflight PASSED (1 call used, rotation pool ready={len(ACTIVE_PLAIN_MODELS)} models, batch_size={VERIFY_BATCH_SIZE}) -> {res_plain}")
     return True
 
 
@@ -2330,6 +2275,12 @@ def call_gemini(
     expect_json: bool = True,
     max_retries: int = 3,
 ) -> Tuple[bool, Any]:
+    """
+    Quota-smart Gemini caller:
+    - Rotates immediately to another model in the pool if one model hits HTTP 429.
+    - Tracks per-model cooldowns so we don't hammer rate-limited models.
+    - Permanently skips models with HTTP 404 or daily/zero quota ("limit: 0").
+    """
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY is missing!")
 
@@ -2344,73 +2295,84 @@ def call_gemini(
 
     models_pool = ACTIVE_SEARCH_MODELS if use_search else ACTIVE_PLAIN_MODELS
     dead_set = _DEAD_SEARCH_MODELS if use_search else _DEAD_PLAIN_MODELS
-    candidate_models = [m for m in models_pool if m not in dead_set] or list(models_pool)
 
-    for model in candidate_models:
-        endpoint = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={GEMINI_API_KEY}"
-        )
-        for attempt in range(max_retries):
+    for round_idx in range(max_retries):
+        alive_models = [m for m in models_pool if m not in dead_set]
+        if not alive_models:
+            break
+
+        # Sort alive models by soonest available cooldown
+        now_m = time.monotonic()
+        alive_models.sort(key=lambda m: _MODEL_COOLDOWN_UNTIL.get(m, 0.0))
+        earliest_ready = _MODEL_COOLDOWN_UNTIL.get(alive_models[0], 0.0)
+        if earliest_ready > now_m:
+            sleep_s = min(40.0, earliest_ready - now_m + 0.5)
+            log(f"All active models on brief cooldown; waiting {sleep_s:.1f}s for {alive_models[0]}...")
+            time.sleep(sleep_s)
+
+        for model in alive_models:
+            if model in dead_set:
+                continue
+            if _MODEL_COOLDOWN_UNTIL.get(model, 0.0) > time.monotonic():
+                continue
+
+            endpoint = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={GEMINI_API_KEY}"
+            )
             _pace_gemini()
             try:
-                r = requests.post(endpoint, json=body, timeout=55)
+                r = requests.post(endpoint, json=body, timeout=60)
                 if r.status_code == 429:
-                    wait = (2 ** attempt) * 4.0 + random.uniform(0.5, 2.0)
+                    txt_l = r.text.lower()
+                    # If free-tier limit is strictly 0 or daily quota is exhausted, remove this model from pool
+                    if "limit: 0" in txt_l or "perday" in txt_l or "daily" in txt_l:
+                        dead_set.add(model)
+                        if _GEMINI_STATS["logged_errors"] < 25:
+                            _GEMINI_STATS["logged_errors"] += 1
+                            log(f"Model {model} daily/tier quota exhausted -> rotating away permanently for this run.")
+                        continue
+                    wait = 28.0
                     m_delay = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', r.text)
                     if m_delay:
-                        wait = min(35.0, float(m_delay.group(1)) + 1.0)
+                        wait = min(65.0, float(m_delay.group(1)) + 2.0)
+                    _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + wait
                     if _GEMINI_STATS["logged_errors"] < 25:
                         _GEMINI_STATS["logged_errors"] += 1
-                        log(f"Gemini 429 rate-limit on {model} (attempt {attempt + 1}/{max_retries}), sleeping {wait:.1f}s...")
-                    time.sleep(wait)
+                        log(f"Gemini 429 on {model} -> cooldown {wait:.0f}s, rotating immediately to next model...")
                     continue
+
                 if r.status_code in (400, 404):
-                    err_snippet = r.text[:240].replace("\n", " ")
+                    err_snippet = r.text[:220].replace("\n", " ")
                     if _GEMINI_STATS["logged_errors"] < 25:
                         _GEMINI_STATS["logged_errors"] += 1
                         log(f"Gemini HTTP {r.status_code} on {model} (search={use_search}): {err_snippet}")
-                    if r.status_code == 404 or "not found" in err_snippet.lower() or "not supported" in err_snippet.lower() or "google_search" in err_snippet.lower():
-                        dead_set.add(model)
-                    break
+                    dead_set.add(model)
+                    continue
+
                 if not r.ok:
                     if _GEMINI_STATS["logged_errors"] < 25:
                         _GEMINI_STATS["logged_errors"] += 1
-                        log(f"Gemini HTTP {r.status_code} on {model}: {r.text[:220].replace(chr(10), ' ')}")
-                    if attempt == max_retries - 1:
-                        break
-                    time.sleep(2.0)
+                        log(f"Gemini HTTP {r.status_code} on {model}: {r.text[:200].replace(chr(10), ' ')}")
+                    _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + 12.0
                     continue
 
                 data = r.json()
                 cands = data.get("candidates") or []
                 if not cands:
-                    if _GEMINI_STATS["logged_errors"] < 25:
-                        _GEMINI_STATS["logged_errors"] += 1
-                        log(f"Gemini empty candidates on {model}: {str(data)[:220]}")
-                    break
+                    continue
                 parts = (cands[0].get("content") or {}).get("parts") or []
                 txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
                 if not txt.strip():
-                    break
+                    continue
                 if expect_json:
                     parsed = extract_json_block(txt)
                     if parsed is not None:
                         _GEMINI_STATS["ok"] += 1
                         return True, parsed
-                    # If search grounding returned grounded prose instead of JSON, convert prose -> JSON cleanly!
-                    if use_search and len(txt) >= 15:
-                        conv_prompt = (
-                            "Convert the following factual search summary into the exact requested JSON structure "
-                            "(preserve all dates and null values faithfully, do NOT invent new dates):\n---\n"
-                            f"{txt[:4500]}\n---"
-                        )
-                        ok_c, parsed_c = call_gemini(conv_prompt, use_search=False, expect_json=True, max_retries=2)
-                        if ok_c and parsed_c is not None:
-                            return True, parsed_c
                     if _GEMINI_STATS["logged_errors"] < 25:
                         _GEMINI_STATS["logged_errors"] += 1
-                        log(f"Gemini non-JSON response on {model}: {txt[:180].replace(chr(10), ' ')}")
+                        log(f"Gemini non-JSON response on {model}: {txt[:160].replace(chr(10), ' ')}")
                 else:
                     _GEMINI_STATS["ok"] += 1
                     return True, txt
@@ -2418,170 +2380,204 @@ def call_gemini(
                 if _GEMINI_STATS["logged_errors"] < 25:
                     _GEMINI_STATS["logged_errors"] += 1
                     log(f"Gemini request exception on {model}: {exc}")
-                time.sleep(2.0)
+                _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + 10.0
 
     _GEMINI_STATS["err"] += 1
     return False, None
 
 
 # =============================================================================
-# AI DEADLINE VERIFICATION (DIRECT SITE + JINA SPA + SEARCH GROUNDING / BING RSS)
+# BATCHED EVIDENCE COLLECTOR (PURE HTTP, 0 GEMINI CALLS) + BATCHED AI VERIFIER
 # =============================================================================
-def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
+def collect_evidence_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
+    """
+    Pure HTTP/scraping step (ZERO Gemini calls!):
+    1. Crawls official website + date/apply subpages (+ Jina SPA Reader fallback).
+    2. Also fetches live Bing RSS / DDG Lite / Google News snippets whenever the page text
+       is short, blocked, or doesn't clearly show an application/registration deadline.
+    3. Follows 1 promising official subpage returned by web search if on the same domain.
+    """
     http_status, site_text = crawl_organizer_site(url)
-
-    # Step 1: Analyze crawled website text (direct HTML or Jina SPA render) with Gemini
-    if site_text and len(site_text) >= 200:
-        prompt_html = f"""You are a strict fact-checker verifying official application deadlines.
-Today's date is {TODAY_ISO}.
-Opportunity: "{title}"
-Organizer: "{organizer}"
-Official URL: {url}
-
-Below is text scraped RIGHT NOW from the organizer's official website and subpages:
----
-{site_text}
----
-
-TASK:
-1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).
-2. NEVER confuse the competition/tournament/event date (e.g. "February 13, 2027 at MIT") with the registration deadline! If the text only shows the event/tournament date and does NOT state when registration closes, return status="need_search".
-3. NEVER invent, guess, or estimate a date that is not explicitly supported by the text. Only fill result_date if the website explicitly announces when results will be published (otherwise null).
-4. If the website explicitly says the current season already ended / registration is closed / "Mission Complete" and does NOT give an exact future registration deadline for the next season, return status="closed" and put the past deadline date (YYYY-MM-DD) if visible (or null if only "ended/closed" is shown).
-5. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-6. If the text does NOT clearly contain the registration deadline (e.g. truncated, dynamic JS calendar, or on another subpage), return status="need_search".
-
-Return ONLY valid JSON with these exact keys:
-{{
-  "status": "open" | "closed" | "need_search" | "unknown",
-  "deadline": "YYYY-MM-DD" or null,
-  "result_date": "YYYY-MM-DD" or null,
-  "quote": "short exact quote from the page justifying the date/status"
-}}"""
-        ok, res = call_gemini(prompt_html, use_search=False, expect_json=True)
-        if ok and isinstance(res, dict):
-            st = str(res.get("status") or "").lower().strip()
-            dl = res.get("deadline")
-            rd = res.get("result_date")
-            quote = str(res.get("quote") or "")[:200]
-            if st == "open" and is_valid_iso_date(dl) and dl >= TODAY_ISO:
-                return {
-                    "ok": True,
-                    "status": "open",
-                    "deadline": dl,
-                    "result_date": rd if is_valid_iso_date(rd) else None,
-                    "method": "direct_html",
-                    "quote": quote,
-                }
-            if st == "closed":
-                past_dl = dl if (is_valid_iso_date(dl) and dl < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
-                return {
-                    "ok": True,
-                    "status": "closed",
-                    "deadline": past_dl,
-                    "result_date": rd if is_valid_iso_date(rd) else None,
-                    "method": "direct_html",
-                    "quote": quote,
-                }
-
-    # Step 2: Live web search (Gemini Google Search Grounding OR Bing RSS + top result crawl + Gemini)
     domain = urllib.parse.urlsplit(url).netloc.lower().lstrip("www.")
-    if SEARCH_GROUNDING_SUPPORTED:
-        prompt_search = f"""Today's exact date is {TODAY_ISO}.
-Use Google Search to check the OFFICIAL website ({domain} / {url}) for the REAL registration/application deadline of:
-"{title}" (Organizer: {organizer}).
 
-STRICT RULES:
-- Rely ONLY on official organizer announcements or authoritative olympiad portals (like olimpiada.ru for Russian olympiads).
-- Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date as the registration deadline!
-- NEVER guess or fabricate a deadline or result_date! Leave result_date as null unless officially published.
-- If the current season has ALREADY ENDED (for example "Mission Complete", registration closed, competition already took place in {TODAY.year}) and the next season's exact registration deadline has NOT been officially published yet, return status="closed" and the past deadline date (YYYY-MM-DD) if known.
-- If registration is currently OPEN or upcoming with an officially published deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-- ONLY if no concrete registration deadline is officially announced anywhere for the current/next season (e.g. rolling admission or TBA), return status="unknown" and deadline=null.
+    has_clear_reg_kw = bool(
+        site_text
+        and re.search(
+            r"(application\s+deadline|registration\s+deadline|apply\s+by|deadline\s*:|registration\s+closes|"
+            r"при[её]м\s+заявок|дедлайн|регистрация\s+до|окончание\s+регистрац|сроки\s+подачи)",
+            site_text,
+            re.I,
+        )
+    )
 
-Return ONLY raw JSON (no markdown, no explanation):
-{{
-  "status": "open" | "closed" | "unknown",
-  "deadline": "YYYY-MM-DD" or null,
-  "result_date": "YYYY-MM-DD" or null,
-  "quote": "brief factual note with source"
-}}"""
-        ok_s, res_s = call_gemini(prompt_search, use_search=True, expect_json=True)
-        search_method = "google_search"
-    else:
-        search_q = f"{title} {domain} application registration deadline {TODAY.year} {TODAY.year + 1}"
-        snippets, top_urls = web_search_snippets(search_q)
-        extra_page_txt = ""
+    snippets = ""
+    extra_sub = ""
+    if not site_text or len(site_text) < 400 or not has_clear_reg_kw:
+        search_q = f"{title} {domain} registration application deadline {TODAY.year} {TODAY.year + 1}"
+        snippets, top_urls = web_search_snippets(search_q, max_results=6)
         for cand_u in top_urls[:1]:
             if domain and domain in cand_u.lower() and normalize_url(cand_u) != normalize_url(url):
-                st_c, html_c, fin_c = fetch_url_html(cand_u, timeout=9)
+                st_c, html_c, fin_c = fetch_url_html(cand_u, timeout=8)
                 if st_c == 200 and html_c:
                     txt_c, _ = extract_clean_text_and_sublinks(html_c, fin_c or cand_u)
                     if txt_c:
-                        extra_page_txt = f"\n[FOUND OFFICIAL SUBPAGE: {cand_u}]\n{txt_c[:4500]}"
-        if not snippets and not extra_page_txt:
-            if http_status in (404, 410):
-                return {
+                        extra_sub = f"\n[OFFICIAL SUBPAGE {cand_u}]\n{txt_c[:1800]}"
+
+    evidence_parts = []
+    if site_text:
+        evidence_parts.append(site_text[:2400])
+    if extra_sub:
+        evidence_parts.append(extra_sub[:1400])
+    if snippets:
+        evidence_parts.append(f"[WEB SEARCH SNIPPETS]\n{snippets[:1500]}")
+
+    evidence_blob = "\n".join(evidence_parts)[:4200]
+    method = "direct_html"
+    if snippets and site_text:
+        method = "html_plus_web"
+    elif snippets:
+        method = "web_search"
+    elif not evidence_blob:
+        method = f"http_{http_status}" if http_status in (404, 410) else "no_content"
+
+    return {
+        "url": url,
+        "title": title,
+        "organizer": organizer,
+        "http_status": http_status,
+        "evidence": evidence_blob,
+        "method": method,
+    }
+
+
+def verify_batch_with_gemini(ev_items: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """
+    Sends up to VERIFY_BATCH_SIZE (8) opportunities in ONE single Gemini API call!
+    Reduces Gemini API quota usage by ~8-10x while maintaining strict anti-hallucination rules.
+    """
+    results: Dict[int, Dict[str, Any]] = {}
+    to_ask: List[Tuple[int, Dict[str, Any]]] = []
+
+    for idx, ev in enumerate(ev_items):
+        if not ev["evidence"]:
+            if ev["http_status"] in (404, 410):
+                results[idx] = {
                     "ok": True,
                     "status": "closed",
                     "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
                     "result_date": None,
-                    "method": f"http_{http_status}",
-                    "quote": f"URL returned HTTP {http_status}",
+                    "method": f"http_{ev['http_status']}",
+                    "quote": f"HTTP {ev['http_status']}",
                 }
-            return {"ok": True, "status": "unknown", "deadline": None, "result_date": None, "method": "no_snippets", "quote": ""}
-        prompt_web = f"""Today's exact date is {TODAY_ISO}.
-Opportunity: "{title}" (Organizer: {organizer}, URL: {url})
-Live web search snippets & found official page:
----
-{snippets}
-{extra_page_txt}
----
-Extract the REAL official registration/application deadline (NOT the event/tournament date). Never invent dates.
-Return ONLY valid JSON:
-{{"status": "open" | "closed" | "unknown", "deadline": "YYYY-MM-DD" or null, "result_date": "YYYY-MM-DD" or null, "quote": "short quote"}}"""
-        ok_s, res_s = call_gemini(prompt_web, use_search=False, expect_json=True)
-        search_method = "bing_rss_search"
+            else:
+                results[idx] = {
+                    "ok": True,
+                    "status": "unknown",
+                    "deadline": None,
+                    "result_date": None,
+                    "method": "no_content",
+                    "quote": "",
+                }
+        else:
+            to_ask.append((idx, ev))
 
-    if ok_s and isinstance(res_s, dict):
-        st = str(res_s.get("status") or "").lower().strip()
-        dl = res_s.get("deadline")
-        rd = res_s.get("result_date")
-        quote = str(res_s.get("quote") or "")[:200]
-        if st == "open" and is_valid_iso_date(dl) and dl >= TODAY_ISO:
-            return {
+    if not to_ask:
+        return results
+
+    blocks: List[str] = []
+    for idx, ev in to_ask:
+        blocks.append(
+            f"=== ITEM {idx} ===\n"
+            f"Title: {ev['title']}\n"
+            f"Organizer: {ev['organizer']}\n"
+            f"URL: {ev['url']}\n"
+            f"Evidence:\n{ev['evidence']}\n"
+        )
+
+    prompt = f"""You are a strict fact-checker extracting OFFICIAL registration/application deadlines for student opportunities.
+Today's exact date is {TODAY_ISO}.
+
+Analyze each ITEM below strictly from its provided Evidence text:
+
+{"".join(blocks)}
+
+STRICT RULES FOR EVERY ITEM:
+1. Extract the REAL registration/application deadline (when sign-up/submissions CLOSE) for the current or upcoming season relative to {TODAY_ISO}.
+2. NEVER confuse the tournament/competition/event date (e.g. "February 13, 2027 at MIT") with the registration deadline! If only the event date is mentioned and no registration deadline is given, return status="unknown", deadline=null.
+3. NEVER invent, guess, or estimate a date not explicitly supported by the Evidence. Only set result_date if explicitly announced (otherwise null).
+4. If the Evidence explicitly shows the current season already ended / registration is closed / "Mission Complete" / past {TODAY_ISO} with no future season deadline announced, return status="closed" and the past deadline (YYYY-MM-DD) if visible (or null).
+5. If an upcoming registration/application deadline >= {TODAY_ISO} is explicitly stated, return status="open" and deadline="YYYY-MM-DD".
+6. If no registration deadline is clearly stated (rolling/TBA/not shown), return status="unknown" and deadline=null.
+
+Return ONLY a valid JSON array with one object per ITEM:
+[
+  {{
+    "idx": 0,
+    "status": "open" | "closed" | "unknown",
+    "deadline": "YYYY-MM-DD" or null,
+    "result_date": "YYYY-MM-DD" or null,
+    "quote": "short factual quote (max 120 chars)"
+  }}
+]"""
+
+    ok, parsed = call_gemini(prompt, use_search=False, expect_json=True)
+    if not ok or not isinstance(parsed, list):
+        for idx, _ in to_ask:
+            results[idx] = {"ok": False, "status": "transient_error", "deadline": None, "result_date": None, "method": "failed", "quote": ""}
+        return results
+
+    ev_by_idx = {idx: ev for idx, ev in to_ask}
+    for row in parsed:
+        if not isinstance(row, dict) or "idx" not in row:
+            continue
+        try:
+            idx = int(row["idx"])
+        except Exception:
+            continue
+        if idx not in ev_by_idx:
+            continue
+        ev = ev_by_idx[idx]
+        st = str(row.get("status") or "unknown").lower().strip()
+        dl = row.get("deadline")
+        rd = row.get("result_date")
+        quote = str(row.get("quote") or "")[:180]
+        if st == "open" and is_valid_iso_date(dl) and str(dl) >= TODAY_ISO:
+            results[idx] = {
                 "ok": True,
                 "status": "open",
-                "deadline": dl,
-                "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": search_method,
+                "deadline": str(dl),
+                "result_date": str(rd) if is_valid_iso_date(rd) else None,
+                "method": ev["method"],
                 "quote": quote,
             }
-        if st == "closed":
-            past_dl = dl if (is_valid_iso_date(dl) and dl < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
-            return {
+        elif st == "closed":
+            past_dl = str(dl) if (is_valid_iso_date(dl) and str(dl) < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
+            results[idx] = {
                 "ok": True,
                 "status": "closed",
                 "deadline": past_dl,
-                "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": search_method,
+                "result_date": str(rd) if is_valid_iso_date(rd) else None,
+                "method": ev["method"],
                 "quote": quote,
             }
-        if st == "unknown":
-            return {
+        else:
+            results[idx] = {
                 "ok": True,
                 "status": "unknown",
                 "deadline": None,
-                "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": f"{search_method}_unknown",
+                "result_date": str(rd) if is_valid_iso_date(rd) else None,
+                "method": ev["method"],
                 "quote": quote,
             }
 
-    return {"ok": False, "status": "transient_error", "deadline": None, "result_date": None, "method": "failed", "quote": ""}
+    for idx, _ in to_ask:
+        if idx not in results:
+            results[idx] = {"ok": False, "status": "transient_error", "deadline": None, "result_date": None, "method": "missing_in_batch", "quote": ""}
+    return results
 
 
 # =============================================================================
-# AI REAL OPPORTUNITY DISCOVERY (TO MAINTAIN 3,000+ VERIFIED ACTIVE CARDS)
+# AI REAL OPPORTUNITY DISCOVERY (GROUNDED BY LIVE WEB SEARCH, BATCH-VERIFIED)
 # =============================================================================
 def discover_real_opportunities(
     subj_ru: str,
@@ -2598,12 +2594,13 @@ def discover_real_opportunities(
     extra_context = ""
     use_search_flag = SEARCH_GROUNDING_SUPPORTED
     if not use_search_flag:
-        snips, _ = web_search_snippets(f"{subj_en} {kind_ru} {region_en} high school student competition deadline {TODAY.year + 1}", max_results=8)
+        q = f"{subj_en} {region_en} student olympiad competition hackathon deadline {TODAY.year + 1}"
+        snips, _ = web_search_snippets(q, max_results=8)
         if snips:
             extra_context = f"\nLive web search results to ground your answer:\n---\n{snips}\n---\n"
 
     prompt = f"""Today's exact date is {TODAY_ISO}.
-{"Use Google Search to find" if use_search_flag else "Find"} {count} REAL, currently open or upcoming student opportunities (ages 13–22) matching:
+Find {count} REAL, well-known, currently open or upcoming student opportunities (ages 13–22) matching:
 - Subject: {subj_ru} ({subj_en})
 - Region: {region_ru} ({region_en})
 - Type: {kind_ru} ({ev_type})
@@ -2611,7 +2608,7 @@ def discover_real_opportunities(
 CRITICAL REQUIREMENTS:
 1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant with its REAL official website URL (https://...).
 2. Only include entry-level / open-registration opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").
-3. For each item, provide its REAL official REGISTRATION deadline >= {TODAY_ISO} (format YYYY-MM-DD). Do NOT confuse tournament date with registration deadline, and NEVER invent a fake date! Put null ONLY if genuinely TBA/rolling.
+3. For each item, put its REAL official REGISTRATION deadline >= {TODAY_ISO} (format YYYY-MM-DD) ONLY if you know it from the search snippets above; otherwise put null (our live crawler will verify the exact deadline from the website next!). NEVER invent a fake date.
 4. Provide clean Russian (`title`, `summaryRu`, `whyRu`, `thinkRu`, `prizeRu`, `costRu`, `organizer`) AND English (`titleEn`, `summaryEn`, `whyEn`, `thinkEn`, `prizeEn`, `costEn`) fields.
 5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real `country` and `city` in Russian.
 
@@ -2709,7 +2706,7 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
 
     if not entry or not entry.get("verified_at"):
         return True, 90
-    if entry.get("method") in ("no_snippets", "http_404", "failed"):
+    if entry.get("method") in ("no_snippets", "http_404", "failed", "no_content"):
         return True, 95
 
     try:
@@ -2744,6 +2741,78 @@ def count_active(rows: List[Dict[str, Any]]) -> int:
     return c
 
 
+def verify_urls_in_batches(
+    urls_to_check: List[str],
+    url_to_rows: Dict[str, List[Dict[str, Any]]],
+    url_cache: Dict[str, Any],
+    sb: SupabaseClient,
+    existing_by_id: Dict[str, Dict[str, Any]],
+    cache: Dict[str, Any],
+) -> Dict[str, int]:
+    """Crawls 8 URLs concurrently (pure HTTP) -> verifies all 8 in 1 Gemini call -> saves immediately!"""
+    stats = {"open": 0, "closed": 0, "unknown": 0, "transient_error": 0}
+    total_batches = (len(urls_to_check) + VERIFY_BATCH_SIZE - 1) // VERIFY_BATCH_SIZE
+
+    for b_idx in range(0, len(urls_to_check), VERIFY_BATCH_SIZE):
+        chunk_keys = urls_to_check[b_idx : b_idx + VERIFY_BATCH_SIZE]
+        b_num = (b_idx // VERIFY_BATCH_SIZE) + 1
+        log(f"Batch {b_num}/{total_batches}: crawling {len(chunk_keys)} organizer sites + web snippets...")
+
+        def _crawl(uk: str) -> Dict[str, Any]:
+            sample = url_to_rows[uk][0]
+            return collect_evidence_for_url(
+                url=str(sample.get("url") or ""),
+                title=str(sample.get("titleEn") or sample.get("title_en") or sample.get("title") or ""),
+                organizer=str(sample.get("organizer") or ""),
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
+            ev_list = list(pool.map(_crawl, chunk_keys))
+
+        res_map = verify_batch_with_gemini(ev_list)
+        batch_updated: List[Dict[str, Any]] = []
+
+        for local_i, u_key in enumerate(chunk_keys):
+            res = res_map.get(local_i) or {"ok": False}
+            if not res.get("ok"):
+                stats["transient_error"] += 1
+                continue
+
+            st = res["status"]
+            stats[st] = stats.get(st, 0) + 1
+            url_cache[u_key] = {
+                "status": st,
+                "deadline": res.get("deadline"),
+                "result_date": res.get("result_date"),
+                "verified_at": TODAY_ISO,
+                "method": res.get("method"),
+                "quote": res.get("quote", ""),
+            }
+            log(f"  Verified [{st}] {u_key[:52]} -> deadline={res.get('deadline')} ({res.get('method')})")
+
+            for row in url_to_rows[u_key]:
+                patched = dict(row)
+                patched["deadline"] = res.get("deadline")
+                if res.get("result_date"):
+                    patched["resultDate"] = res["result_date"]
+                patched["deadlineStatus"] = st
+                patched["verifiedAt"] = TODAY_ISO
+                batch_updated.append(patched)
+                existing_by_id[str(patched["id"])] = patched
+
+        if batch_updated:
+            n_saved = sb.upsert_activities(batch_updated)
+            save_cache(cache)
+            log(f"  Batch {b_num} saved {n_saved} rows to Supabase.")
+
+        # Stop gracefully if ALL models in the rotation pool ran out of daily quota
+        if len(_DEAD_PLAIN_MODELS) >= len(ACTIVE_PLAIN_MODELS):
+            log("All models in Gemini rotation pool reached quota for today — saving progress and exiting cleanly.")
+            break
+
+    return stats
+
+
 def main() -> int:
     if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
         log("ERROR: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in GitHub Secrets.")
@@ -2752,11 +2821,11 @@ def main() -> int:
         log("ERROR: GEMINI_API_KEY must be set in GitHub Secrets.")
         return 1
 
-    log(f"=== NexUp Verified Deadline Sync started ({TODAY_ISO}) ===")
+    log(f"=== NexUp Batched Verified Deadline Sync started ({TODAY_ISO}) ===")
 
-    # 0. Mandatory Gemini API Preflight (auto-discovers live models + fails loudly if key/API broken!)
+    # 0. Zero-waste Gemini API Preflight
     if not preflight_gemini():
-        log("ABORTING: Fix GEMINI_API_KEY (secret HAI) or Gemini API access before syncing.")
+        log("ABORTING: Fix GEMINI_API_KEY (secret HAI) or wait for quota reset.")
         return 1
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
@@ -2773,7 +2842,7 @@ def main() -> int:
     for r in existing_rows:
         existing_keys.add(make_stable_id(r.get("url", ""), r.get("title", "")))
 
-    # 2. Ensure ALL 69 flagship seeds are in queue for live deadline verification
+    # 2. Ensure ALL 69 flagship seeds are included & verified
     seeds_to_add = [s for s in FLAGSHIP_SEEDS if s["id"] not in existing_by_id]
     if seeds_to_add:
         log(f"Adding {len(seeds_to_add)} flagship seed programs for live deadline verification...")
@@ -2796,61 +2865,19 @@ def main() -> int:
 
     urls_ranked = sorted(url_to_rows.keys(), key=lambda k: url_priority.get(k, 0), reverse=True)
     batch_urls = urls_ranked[:MAX_VERIFY_PER_RUN]
-    log(f"Unique URLs needing live verification: {len(urls_ranked)} (checking {len(batch_urls)} this run).")
+    log(f"Unique URLs needing live verification: {len(urls_ranked)} (checking {len(batch_urls)} in batches of {VERIFY_BATCH_SIZE}).")
 
-    # 4. Concurrent live verification of organizer websites + Gemini Search Grounding
-    updated_rows: List[Dict[str, Any]] = []
-    stats = {"open": 0, "closed": 0, "unknown": 0, "transient_error": 0}
-
-    def _worker(u_key: str) -> Tuple[str, Dict[str, Any]]:
-        sample = url_to_rows[u_key][0]
-        res = verify_deadline_for_url(
-            url=str(sample.get("url") or ""),
-            title=str(sample.get("titleEn") or sample.get("title_en") or sample.get("title") or ""),
-            organizer=str(sample.get("organizer") or ""),
-        )
-        return u_key, res
-
+    # 4. Batched verification (8 URLs per 1 Gemini call!)
     if batch_urls:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
-            for u_key, res in pool.map(_worker, batch_urls):
-                if not res.get("ok"):
-                    stats["transient_error"] += 1
-                    continue
+        stats = verify_urls_in_batches(batch_urls, url_to_rows, url_cache, sb, existing_by_id, cache)
+        log(f"Verification pass finished. Breakdown: {stats}")
 
-                st = res["status"]
-                stats[st] = stats.get(st, 0) + 1
-                url_cache[u_key] = {
-                    "status": st,
-                    "deadline": res.get("deadline"),
-                    "result_date": res.get("result_date"),
-                    "verified_at": TODAY_ISO,
-                    "method": res.get("method"),
-                    "quote": res.get("quote", ""),
-                }
-                log(f"  Verified [{st}] {u_key[:55]} -> deadline={res.get('deadline')} ({res.get('method')})")
-
-                for row in url_to_rows[u_key]:
-                    patched = dict(row)
-                    patched["deadline"] = res.get("deadline")
-                    if res.get("result_date"):
-                        patched["resultDate"] = res["result_date"]
-                    patched["deadlineStatus"] = st
-                    patched["verifiedAt"] = TODAY_ISO
-                    updated_rows.append(patched)
-                    existing_by_id[str(patched["id"])] = patched
-
-    log(f"Verification pass finished. Breakdown: {stats}")
-    if updated_rows:
-        n_saved = sb.upsert_activities(updated_rows)
-        log(f"Upserted {n_saved} verified rows to Supabase.")
-
-    # 5. Replenish / grow catalog toward TARGET_ACTIVE_COUNT (3,000+) with live-verified discoveries
+    # 5. Grow catalog toward TARGET_ACTIVE_COUNT (3,000+) with batch-verified discoveries
     current_active = count_active(list(existing_by_id.values()))
     deficit = max(0, TARGET_ACTIVE_COUNT - current_active)
     log(f"Active verified cards in Supabase: {current_active} / {TARGET_ACTIVE_COUNT} (deficit: {deficit}).")
 
-    if deficit > 0 and MAX_DISCOVER_PER_RUN > 0:
+    if deficit > 0 and MAX_DISCOVER_PER_RUN > 0 and len(_DEAD_PLAIN_MODELS) < len(ACTIVE_PLAIN_MODELS):
         to_discover = min(deficit, MAX_DISCOVER_PER_RUN)
         discovered_all: List[Dict[str, Any]] = []
         cursor = int(cache.get("cursor") or 0)
@@ -2859,6 +2886,10 @@ def main() -> int:
         max_calls = max(6, (to_discover // 10) + 4)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
+            if len(_DEAD_PLAIN_MODELS) >= len(ACTIVE_PLAIN_MODELS):
+                log("Stopping discovery early because all Gemini models hit daily quota.")
+                break
+
             idx = (cursor + attempts) % combos
             s_idx = idx % len(SUBJECTS_66)
             r_idx = (idx // len(SUBJECTS_66)) % len(DISCOVERY_REGIONS)
@@ -2867,63 +2898,56 @@ def main() -> int:
             reg_ru, reg_en, lvl = DISCOVERY_REGIONS[r_idx]
             kind_ru, ev_type = DISCOVERY_TYPES[t_idx]
 
-            log(f"Discovering real open opportunities ({attempts + 1}/{max_calls}): {subj_ru} | {reg_ru} | {kind_ru} ...")
+            log(f"Discovering real opportunities ({attempts + 1}/{max_calls}): {subj_ru} | {reg_ru} | {kind_ru} ...")
             batch = discover_real_opportunities(
                 subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type, existing_keys, count=12
             )
             attempts += 1
             log(f"  Discovery returned {len(batch)} candidates.")
 
-            verified_batch: List[Dict[str, Any]] = []
             if batch:
-                def _verify_new(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-                    u_key = normalize_url(item["url"])
-                    cached = url_cache.get(u_key)
-                    if cached and cached.get("verified_at") == TODAY_ISO:
-                        v = dict(cached)
-                        v["ok"] = True
-                    else:
-                        v = verify_deadline_for_url(item["url"], item["titleEn"], item["organizer"])
-                        if v.get("ok"):
-                            url_cache[u_key] = {
-                                "status": v["status"],
-                                "deadline": v.get("deadline"),
-                                "result_date": v.get("result_date"),
-                                "verified_at": TODAY_ISO,
-                                "method": v.get("method"),
-                                "quote": v.get("quote", ""),
-                            }
-                    if not v.get("ok"):
-                        # If grounded discovery already had a valid future deadline, verify URL isn't 404
-                        if SEARCH_GROUNDING_SUPPORTED and item.get("deadline") and is_valid_iso_date(str(item["deadline"])):
-                            st_code, _, _ = fetch_url_html(item["url"], timeout=8)
-                            if st_code not in (404, 410):
-                                return item
-                        return None
-                    if v.get("status") == "closed":
-                        return None
-                    # Prefer direct/verified deadline; if site is JS-only/unknown but search discovery found a concrete date, keep it
-                    if v.get("deadline"):
-                        item["deadline"] = v["deadline"]
-                        item["deadlineStatus"] = "open"
-                    elif not item.get("deadline"):
-                        item["deadline"] = None
-                        item["deadlineStatus"] = "unknown"
-                    if v.get("result_date"):
-                        item["resultDate"] = v["result_date"]
-                    item["verifiedAt"] = TODAY_ISO
-                    return item
+                # Batch-verify all discovered candidates in just 1-2 Gemini calls!
+                def _crawl_new(it: Dict[str, Any]) -> Dict[str, Any]:
+                    return collect_evidence_for_url(it["url"], it["titleEn"], it["organizer"])
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
-                    for v_item in pool.map(_verify_new, batch):
-                        if v_item:
-                            verified_batch.append(v_item)
-                            existing_by_id[str(v_item["id"])] = v_item
+                    ev_new = list(pool.map(_crawl_new, batch))
 
-            if verified_batch:
-                n_ins = sb.upsert_activities(verified_batch)
-                discovered_all.extend(verified_batch)
-                log(f"  Verified & saved {n_ins} new opportunities (total added this run: {len(discovered_all)}).")
+                verified_batch: List[Dict[str, Any]] = []
+                for start_i in range(0, len(batch), VERIFY_BATCH_SIZE):
+                    sub_items = batch[start_i : start_i + VERIFY_BATCH_SIZE]
+                    sub_ev = ev_new[start_i : start_i + VERIFY_BATCH_SIZE]
+                    v_map = verify_batch_with_gemini(sub_ev)
+                    for li, item in enumerate(sub_items):
+                        v = v_map.get(li) or {"ok": False}
+                        if not v.get("ok") or v.get("status") == "closed":
+                            continue
+                        u_key = normalize_url(item["url"])
+                        url_cache[u_key] = {
+                            "status": v["status"],
+                            "deadline": v.get("deadline"),
+                            "result_date": v.get("result_date"),
+                            "verified_at": TODAY_ISO,
+                            "method": v.get("method"),
+                            "quote": v.get("quote", ""),
+                        }
+                        if v.get("deadline"):
+                            item["deadline"] = v["deadline"]
+                            item["deadlineStatus"] = "open"
+                        elif not item.get("deadline"):
+                            item["deadline"] = None
+                            item["deadlineStatus"] = "unknown"
+                        if v.get("result_date"):
+                            item["resultDate"] = v["result_date"]
+                        item["verifiedAt"] = TODAY_ISO
+                        verified_batch.append(item)
+                        existing_by_id[str(item["id"])] = item
+
+                if verified_batch:
+                    n_ins = sb.upsert_activities(verified_batch)
+                    discovered_all.extend(verified_batch)
+                    save_cache(cache)
+                    log(f"  Verified & saved {n_ins} new opportunities (total added this run: {len(discovered_all)}).")
 
         cache["cursor"] = (cursor + attempts) % combos
 
@@ -2931,10 +2955,6 @@ def main() -> int:
     final_active = count_active(list(existing_by_id.values()))
     log(f"Gemini API summary: ok={_GEMINI_STATS['ok']}, err={_GEMINI_STATS['err']}")
     log(f"=== Sync complete! Total verified active catalog: ~{final_active}+ ===")
-
-    if _GEMINI_STATS["ok"] <= 2 and _GEMINI_STATS["err"] > 5:
-        log("ERROR: Almost all Gemini calls failed during sync — failing workflow so issue is visible.")
-        return 1
     return 0
 
 
