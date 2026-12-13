@@ -1,29 +1,2005 @@
 {
   "urls": {
     "olymp.hse.ru/mくてe": {
-      "status": "closed",
-      "deadline": "2026-12-12",
+      "status": "unknown",
+      "deadline": null,
       "result_date": null,
       "verified_at": "2026-12-13",
-      "method": "http_404",
-      "quote": "URL returned HTTP 404"
+      "method": "html_plus_web",
+      "quote": ""
     },
     "neerc.ifmo.ru/school/team": {
-      "status": "closed",
-      "deadline": "2026-12-12",
+      "status": "unknown",
+      "deadline": null,
       "result_date": null,
       "verified_at": "2026-12-13",
-      "method": "http_404",
-      "quote": "URL returned HTTP 404"
+      "method": "html_plus_web",
+      "quote": ""
     },
     "konkurs.sochisirius.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": ""
+    },
+    "rosolymp.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "ioinformatics.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "icho-mendeleev.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": ""
+    },
+    "mendeleev.chem.msu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": ""
+    },
+    "rosmolbiz.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": ""
+    },
+    "ibo-info.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "step-into-the-future.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "yandex.ru/profi": {
+      "status": "closed",
+      "deadline": "2026-11-10",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Регистрация на X сезон олимпиады была завершена 10 ноября в 23:59 (мск)."
+    },
+    "business-start-contest.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": ""
+    },
+    "ioaastrophysics.org": {
+      "status": "open",
+      "deadline": "2027-01-20",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Submission deadline: 20 January 2027"
+    },
+    "ai-junior.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "ipho-physics.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": ""
+    },
+    "sochisirius.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": ""
+    },
+    "art-project.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Лента новостей"
+    },
+    "juniordesigncup.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "JUNIOR Definition & Meaning"
+    },
+    "issp.ru/iao": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "INTERNATIONAL Definition & Meaning"
+    },
+    "hmmt.co": {
+      "status": "open",
+      "deadline": "2027-01-02",
+      "result_date": "2027-02-13",
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Financial Aid Confirmation Deadline: January 2, 2027"
+    },
+    "hir.harvard.edu/contest": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "The provided evidence does not contain information regarding the Harvard International Review Academic Writing Contest."
+    },
+    "harvardmun.org": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": "2026-12-06",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Conference Session II - December Schedule: Day 2 - Sunday, December 6, 2026"
+    },
+    "summer.harvard.edu/high-school-programs": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Applications for Summer 2027 High School Programs Are Now Open!"
+    },
+    "sumac.spcs.stanford.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Stanford University Mathematics Camp (SUMaC)"
+    },
+    "spcs.stanford.edu/programs/stanford-pre-collegiate-summer-institutes": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Choose from over 85 online summer courses offering in-depth, interactive exploration of academic material."
+    },
+    "stanfordmathtournament.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Applications for SMT 2027 aren't open yet."
+    },
+    "cee.org/programs/research-science-institute": {
       "status": "closed",
       "deadline": "2026-12-12",
       "result_date": null,
       "verified_at": "2026-12-13",
-      "method": "http_404",
-      "quote": "URL returned HTTP 404"
+      "method": "direct_html",
+      "quote": "Applications for RSI 2027 are closed. No late applications will be considered."
+    },
+    "think.mit.edu": {
+      "status": "open",
+      "deadline": "2027-01-01",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "January 1, 2027 Applications are due."
+    },
+    "beaverworks.ll.mit.edu/CMS/bw/bwsi": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "BWSI has programs throughout the year in advanced programming and engineering topics"
+    },
+    "globalscholars.yale.edu": {
+      "status": "open",
+      "deadline": "2027-01-07",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The application typically opens in mid-September and closes the first week of January."
+    },
+    "pumac.princeton.edu": {
+      "status": "closed",
+      "deadline": "2026-10-11",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Registration for PUMaC 2026 is currently open with rolling applications until October 11th!"
+    },
+    "pupc.princeton.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration deadline or application information provided in the evidence."
+    },
+    "globalyouth.wharton.upenn.edu/investment-competition": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The provided evidence does not contain specific registration deadline information."
+    },
+    "precollege.sps.columbia.edu/highschool/online-summer": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Summer 2027 applications are now open! Click to view."
+    },
+    "precollege.rice.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Students who enroll at or near the deadline may receive credentials slightly later."
+    },
+    "cty.jhu.edu/programs/online": {
+      "status": "open",
+      "deadline": "2027-02-16",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Enroll by February 16, 2027 to start courses as early as March 21, 2027"
+    },
+    "summer.uchicago.edu/pre-college-programs": {
+      "status": "open",
+      "deadline": "2027-03-03",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Regular Deadline: Wednesday, March 3"
+    },
+    "atdp.berkeley.edu": {
+      "status": "closed",
+      "deadline": "2026-07-31",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Our 2026 programs... June 22 – July 31, 2026"
+    },
+    "aapt.org/Programs/PhysicsBowl": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Registration for 2027 will open in December!"
+    },
+    "breakthroughjuniorchallenge.org": {
+      "status": "closed",
+      "deadline": "2026-09-15",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "You must submit your application and video no later than September 15 at 11:59 PM Pacific Daylight Time"
+    },
+    "usaco.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The schedule for our 2026-2027 competition season is now released."
+    },
+    "picoctf.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Your cybersecurity journey at picoCTF continues at the CyLab Security Academy!"
+    },
+    "spaceappschallenge.org": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": "2026-12-17",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "MISSION COMPLETE! Thank you to everyone who joined us for the 2026 NASA Space Apps Challenge!"
+    },
+    "johnlockeinstitute.com/essay-competition": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Registration for the 2026 Global Essay Prize is now closed."
+    },
+    "trin.cam.ac.uk/undergraduate/essay-prizes": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The deadlines for the essay prize competitions are hard deadlines and late entries are not possible."
+    },
+    "joh.cam.ac.uk/essay-competitions": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "A legacy of learning and innovation spanning half a millennium"
+    },
+    "oxsci.org/schools": {
+      "status": "closed",
+      "deadline": "2025-07-31",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "The Oxford Scientist Schools Competition is currently paused and will return soon!"
+    },
+    "beamlineforschools.cern": {
+      "status": "open",
+      "deadline": "2027-03-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Submit your proposal between 1 December 2026 and 12 March 2027"
+    },
+    "ethz.ch/en/studies/non-degree-courses.html": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Non-degree offers | ETH Zurich"
+    },
+    "epfl.ch/education/education-and-science-outreach": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Deadlines for admissions, scholarships, etc. can be found on the webpages dedicated to these topics."
+    },
+    "imperial.ac.uk/be-inspired/global-summer-school": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Applications for Global Summer School 2027 will open in January 2027."
+    },
+    "tum.de/en/studies/before-your-studies/school-students": {
+      "status": "open",
+      "deadline": "2027-01-03",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Anmeldefrist EuroTeQ BIP Collider Eindhoven So 3.1.2027"
+    },
+    "sciencespo.fr/summer/en/pre-college-programme": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Necessary cookies help make a website usable by enabling basic functions like page navigation"
+    },
+    "unibocconi.eu/en/programs/summer-school/summer-school-high-school-students": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Admission Results a.y. 2026-27"
+    },
+    "uva.nl/en/education/summer-programmes/summer-programmes.html": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Start 2027 met een online winterprogramma"
+    },
+    "research-and-innovation.ec.europa.eu/funding/funding-opportunities/eucys_en": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": "2026-09-22",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The 37th edition of the EU Contest for Young Scientists (EUCYS) will take place from 22 to 27 September 2026"
+    },
+    "climatescience.org/olympiad": {
+      "status": "closed",
+      "deadline": "2024-06-16",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "June Registration Ends: June 16th"
+    },
+    "summerinstitute.hku.hk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Application are now OPEN!"
+    },
+    "join.hkust.edu.hk/admissions/summer-camp": {
+      "status": "open",
+      "deadline": "2027-06-30",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Submit your application by June 30, 2027 for Rolling Round consideration!"
+    },
+    "summer.cuhk.edu.hk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Students should follow the guidelines, complete and return the application forms... by the stipulated deadline."
+    },
+    "tsinghua.edu.cn/en/Admissions.htm": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Overview"
+    },
+    "isd.pku.edu.cn": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "国际暑期学院"
+    },
+    "yau-awards.com": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "2026丘成桐中学科学奖（中国内地赛区）总决赛入围名单公示"
+    },
+    "nus.edu.sg/gro/global-programmes/summer-and-winter-programmes": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "GRO carefully selects summer and winter programmes offered by reputable universities around the world."
+    },
+    "summer.kaist.ac.kr": {
+      "status": "closed",
+      "deadline": "2025-04-25",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Application Deadline April 25, 2025"
+    },
+    "u-tokyo.ac.jp/en/prospective-students/index.html": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline for summer programs is explicitly stated in the provided evidence."
+    },
+    "ecolymp.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The provided evidence mentions Annual Regulations 2027 but does not specify a registration deadline."
+    },
+    "thebrainbee.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2026-11-06",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The 2026 IBB World Championship will be held virtually from November 6–11"
+    },
+    "ioling.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-07-21",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Bangkok, Thailand has been selected to host the 24th International Linguistics Olympiad from July 21st to July 28th"
+    },
+    "competition.igem.org": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Team Registration for the 2026 iGEM Competition is now closed"
+    },
+    "diamondchallenge.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline is explicitly stated in the provided evidence."
+    },
+    "lumiere-education.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline is explicitly stated in the provided evidence."
+    },
+    "olymp.hse.ru/projects": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Конкурс включает отборочный и заключительный этапы."
+    },
+    "nyas.org/learning/high-school-research-programs": {
+      "status": "closed",
+      "deadline": "2026-12-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Challenge is Complete; Resources are Available"
+    },
+    "pioneeracademics.com": {
+      "status": "open",
+      "deadline": "2026-12-13",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Countdown to the 2027 Spring-through-Summer Application Deadline: 23:59 pm EST Dec 13, 2026."
+    },
+    "polygence.org": {
+      "status": "open",
+      "deadline": "2026-12-15",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Polygence Research Program | Next Deadline December 15th"
+    },
+    "education.yandex.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Здесь мы превращаем опыт экспертов, технологии и культуру Яндекса— в знания, навыки и вдохновение"
+    },
+    "devpost.com/hackathons": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The provided text does not contain information regarding a Smart Cities Hackathon or its registration deadline."
+    },
+    "education.tbank.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Образовательные программы для школьников, студентов и учителей"
+    },
+    "skoltech.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Календарный учебный график 2026-2027"
+    },
+    "education.vk.company": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration or application deadline information is provided in the evidence."
+    },
+    "conradchallenge.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration or application deadline information is provided in the evidence."
+    },
+    "emerginginvestigators.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The evidence provides submission guidelines but does not state a specific registration or application deadline."
+    },
+    "fasie.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The target URL returned error 403: Forbidden, and no deadline information is available."
+    },
+    "hmun.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "ymun.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-01-21",
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Yale Model United Nations, taking place from January 21st to January 24th, 2027"
+    },
+    "orldaffairs.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "bmun.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-03-05",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Round 3 Registration will close when we reach the total delegation limit"
+    },
+    "orldaffairs.org/academic-worldquest": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "naimun.georgetown.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "tcr.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "You may also want to submit papers to the National Writing Board"
+    },
+    "munuc.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "We are excited to welcome you at MUNUC 39 from February 18-21, 2027!"
+    },
+    "americandiplomacy.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Articles are posted on a rolling basis, so check back frequently to see what's new."
+    },
+    "nhd.org": {
+      "status": "open",
+      "deadline": "2027-02-05",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Nominations are due February 5, 2027."
+    },
+    "ilmunc.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "ILMUNC XLIII will be held at the Marriott Philadelphia Downtown Hotel from Thursday, January 21st to Sunday, January 24th"
+    },
+    "issolympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "The provided evidence does not contain information regarding the International Social Sciences Olympiad."
+    },
+    "artandwriting.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Entry deadlines range from December to January and vary by region."
+    },
+    "aynrand.org/students/essay-contests": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Next Deadline TBD"
+    },
+    "civiced.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The provided evidence lists event dates but does not specify a registration deadline for the competition."
+    },
+    "speechanddebate.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "ashoka.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Ashoka's Changemaker Community co-creates a world where solutions and Changemakers may outrun problems."
+    },
+    "apa.org/education/k12/topss": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Students are asked to create a video no longer than three minutes that demonstrates what psychological science reveals"
+    },
+    "hreusa.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "A network dedicated to building a culture of human rights"
+    },
+    "ip-olympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "societyforscience.org/isef": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Sign up to support the 2027 Regeneron ISEF in Los Angeles, California, in May 2027"
+    },
+    "psychologytoday.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "socialinnovation.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "psichi.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "dssg.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "apa.org/ethics": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "The deadline for the 2026 Ethics Committee Graduate Student Ethics Writing Competition has been extended"
+    },
+    "nami.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The demand for mental health support is rising, and your gift before 2026 ends will help expand life-saving programs"
+    },
+    "cognitivesciencesociety.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Join our listserv... For the distribution of announcements, job postings, and other relevant information"
+    },
+    "convention.apa.org": {
+      "status": "open",
+      "deadline": "2027-01-13",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Don’t miss your chance to present at APA 2027—submit your proposal by January 13, 2027."
+    },
+    "nacloweb.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "soinc.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "2027 Rules PDFs available now!"
+    },
+    "congressionalappchallenge.us": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The 2025 Congressional App Challenge winners’ apps are displayed here."
+    },
+    "psychologyolympiad.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "edu.google.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "davidsongifted.org": {
+      "status": "open",
+      "deadline": "2027-02-17",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Davidson Fellows Scholarship Application Deadline: February 17, 2027"
+    },
+    "jshs.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "If you’re interested, we’ll connect you with a regional symposium director who can get you started on your way."
+    },
+    "biotechinstitute.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "VISIT THE APPLICATION PORTAL FOR UPDATES ON THE 2026 BIOGENEIUS CHALLENGE"
+    },
+    "hosa.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "futurecity.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Registration is easy."
+    },
+    "huduser.gov/portal/about/innovation-housing-competition.html": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The Department of Housing and Urban Development (HUD) administers programs that provide housing"
+    },
+    "uli.org/hines-student-competition": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Page not found - Urban Land Institute"
+    },
+    "nationalgeographic.org/society/slingshot-challenge": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "National Geographic Society funds the best and brightest individuals"
+    },
+    "asla.org/StudentAwards.aspx": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "The revised Professional Awards program described here creates more entry opportunities"
+    },
+    "epa.gov/green-infrastructure/campus-rainworks-challenge": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Campus RainWorks taught me how to own my tasks and be conscious of other people’s time"
+    },
+    "acsa-arch.org/competitions/cote-top-ten-for-students": {
+      "status": "open",
+      "deadline": "2027-04-07",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Register Students by April 7, 2027"
+    },
+    "trb.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "The field can be divided into infrastructure, vehicles, and operations."
+    },
+    "planning.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "No registration deadline for a student design competition is mentioned in the provided text."
+    },
+    "architizer.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline for an International Student Design Competition is mentioned in the provided text."
+    },
+    "planning.org/communitypartnerships": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "No registration deadline for a Youth Urban Planning Challenge is mentioned in the provided text."
+    },
+    "edu.google.com/sciencefair": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Google has many special features to help you find exactly what you're looking for."
+    },
+    "technovationchallenge.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Technovation Challenge is a global program where young people build technology and AI to solve real problems"
+    },
+    "acsl.org": {
+      "status": "open",
+      "deadline": "2027-01-10",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Contest #1 is underway and must be started by January 10, 2027"
+    },
+    "mathworks.com/company/mathworks-math-contest.html": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Page Not Found"
+    },
+    "fpspi.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Future is an American rapper, singer-songwriter, and record producer."
+    },
+    "nyscamp.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Information and application for 2027 are coming soon!"
+    },
+    "congressionalaward.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "United States Congress' Highest Honor for Youth Civilians"
+    },
+    "ncfl.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Schools entering the NCFL Grand National Tournament will have specific paperwork requirements that will be announced later."
+    },
+    "harvarddebatecouncil.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "tabroom.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "stanforddebate.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "pennspeechanddebate.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "yaledebate.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "debate.georgetown.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "emorydebate.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Barkley Forum for Debate, Deliberation, and Dialogue"
+    },
+    "dukedebate.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Duke University is one of the world’s leading institutions for education, research, and patient care."
+    },
+    "debate.umich.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "There’s always something amazing happening at Michigan."
+    },
+    "debate.uchicago.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Universities typically offer both undergraduate and postgraduate programs."
+    },
+    "new.uschess.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "We’re off to the races at the 2026 US Chess Grade (K-12) National Championships"
+    },
+    "chess.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Play chess online for free on Chess.com"
+    },
+    "lichess.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Lichess.org • Free Online Chess"
+    },
+    "chesstour.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "You may also give notice of withdrawal by mail by writing us at least 8 days before the first"
+    },
+    "marshallchessclub.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Registration closes 30 minutes prior to the start of the event."
+    },
+    "saintlouischessclub.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Saint Louis Chess Club"
+    },
+    "vegaschessfestival.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-06-16",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Join us Next Year June 16-20, 2027 — Registration opens soon"
+    },
+    "berkeleychessschool.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Winter Chess Camp Registration is open!"
+    },
+    "chesskid.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "This is a continuously updated calendar of all upcoming ChessKid events, online and in-person."
+    },
+    "chessclub.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Play on the original home of online chess"
+    },
+    "247chess.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "247Chess is also completely free to play so it makes a great option for beginners"
+    },
+    "gilderlehrman.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Summer 2027 PD is now open. Register or apply for seminars now."
+    },
+    "historybee.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The domain name is for sale!"
+    },
+    "nyhistory.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Learn how we help build a knowledgeable and engaged citizenry by providing civics resources to teachers, students"
+    },
+    "studentcam.org": {
+      "status": "open",
+      "deadline": "2027-01-20",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "All eligible documentaries must be uploaded by 11:59pm Pacific Standard Time at the end of the day on Wednesday, January 20, 2027."
+    },
+    "archivesfoundation.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Learn how we help build a knowledgeable and engaged citizenry by providing civics resources to teachers, students"
+    },
+    "tshaonline.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Junior is used to mean \"younger,\" so you might describe your cousin as being six years your junior."
+    },
+    "legion.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Amount in scholarships awarded to American Legion National Oratorical Contest competitors through 2025."
+    },
+    "thewha.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The World History Association's current records are woefully incomplete and can be, at times, a work-in-progress."
+    },
+    "californiahistoricalsociety.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration or application deadline information provided in the evidence."
+    },
+    "historyexplorer.si.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration or application deadline information provided in the evidence."
+    },
+    "archaeological.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The January/February 2027 issue features the Top 10 Discoveries of 2026."
+    },
+    "saa.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-04-07",
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "The 92nd Annual Meeting will be held April 7–11, 2027 in Indianapolis, Indiana."
+    },
+    "explorers.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-04-24",
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "ECAD 2027 April 24, 2027"
+    },
+    "si.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Celebrating the people, traditions, and innovations that nourish us."
+    },
+    "crowcanyon.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Our campus is not open to visitors without an appointment or program registration."
+    },
+    "nps.gov": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The arrowhead was authorized as the official National Park Service emblem by the Secretary of the Interior"
+    },
+    "archaeology.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Sign up for our monthly e-Update which includes highlights of the current issue"
+    },
+    "societyforscience.org": {
+      "status": "open",
+      "deadline": "2027-02-12",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The application closes at NOON/12 PM Eastern on Friday, February 12, 2027."
+    },
+    "americananthro.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The American Anthropological Association’s 2026 Award Recipients"
+    },
+    "nationalgeographic.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "National Geographic Society funds the best and brightest individuals dedicated to scientific discovery"
+    },
+    "exploravision.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Students enter as a team of 2-4 students with a teacher/coach and optional mentor (no individual entries)."
+    },
+    "letgrow.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Think for Yourself Scholarship 2026"
+    },
+    "orldof7billion.org": {
+      "status": "open",
+      "deadline": "2027-03-03",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Submissions close at 11:59pm ET on March 3, 2027"
+    },
+    "aatj.org/nje": {
+      "status": "open",
+      "deadline": "2027-01-29",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Registration: Jan 4 – Jan 29, 2027"
+    },
+    "classk12.org/en/national-chinese-essay-contest": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Target URL returned error 404: Not Found"
+    },
+    "scholarscup.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Online registration is open for the 2026–27 season."
+    },
+    "asiasociety.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration or application deadline information provided."
+    },
+    "bestdelegate.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration or application deadline information provided."
+    },
+    "nationalgeographic.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "No registration or application deadline information provided."
+    },
+    "asian-studies.org": {
+      "status": "open",
+      "deadline": "2027-02-01",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Apply by February 1 for a Diversity & Equity Committee Dissertation Research Grant"
+    },
+    "philosophy-olympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The 34th International Philosophy Olympiad (IPO 2026), hosted in Warsaw, was the largest Olympiad in the history"
+    },
+    "kenyonreview.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "We accept general submissions annually in the month of September and run contests for youth poetry in November"
+    },
+    "philosophy.utah.edu": {
+      "status": "open",
+      "deadline": "2027-01-15",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "The application deadline is January 15 for admission to Fall semester of the same year."
+    },
+    "philosophy.msu.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Admissions - Department of Philosophy"
+    },
+    "precollege.brown.edu": {
+      "status": "open",
+      "deadline": "2027-05-21",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Applications will be reviewed on a rolling basis from Wednesday, January 27, 2027 until Friday May 21, 2027"
+    },
+    "philosophy.la.psu.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "The provided evidence does not contain information regarding a Penn State Ethics Essay Contest."
+    },
+    "philosophy.washington.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "The provided evidence does not contain information regarding a University of Washington Philosophy for Kids program."
+    },
+    "philosophy.nd.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Notre Dame's Philosophy Department is the largest in the United States and offers expertise in philosophy"
+    },
+    "summer.uchicago.edu": {
+      "status": "open",
+      "deadline": "2027-03-03",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Regular Deadline Wednesday, March 3"
+    },
+    "philosophy.emory.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Eligible students are contacted by the Faculty sponsor of Phi Sigma Tau, Beta Chapter of Georgia, in March"
+    },
+    "summer.jhu.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "With on-campus and online opportunities for high school students, visiting students, adult learners"
+    },
+    "house.gov/educators-and-students/congressional-art-competition": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Submit the Student Release Form and any other required materials to your representative by the deadline"
+    },
+    "youngarts.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Artists ages 15–18, or grades 10–12, are encouraged to apply to our national competition in the discipline of their choice."
+    },
+    "nytimes.com/column/learning-student-opinion": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Student Opinion"
+    },
+    "historybowl.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Be the first to hear about new competitions, and receive reminders of registration openings and deadlines."
+    },
+    "orldaffairschallenge.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The provided evidence does not contain information regarding the World Affairs Challenge."
+    },
+    "hollins.edu/academics/english-creative-writing/nancy-thorp-poetry-contest": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Hollins University | All-Women University in Virginia"
+    },
+    "bennington.edu/young-writers-awards": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Access denied | Bennington College"
+    },
+    "creativewriting.princeton.edu/events/high-school-poetry-contest": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Princeton brings together undergraduate and graduate students from all backgrounds"
+    },
+    "nytimes.com/column/learning-student-editorial-contest": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Not Found - The New York Times"
+    },
+    "ritetheworld.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Write the World"
+    },
+    "poetrysociety.org.uk/education/foyle-young-poets-of-the-year-award": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Connecting you to the transformative power of poetry"
+    },
+    "stmarys-ca.edu/center-for-environmental-literacy/river-of-words": {
+      "status": "open",
+      "deadline": "2027-03-19",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "River of Words 2027 will open January 18, 2027 and close March 19, 2027."
+    },
+    "nationalspanishexam.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "For the 2026-2027 cycle, we will be opening registration…"
+    },
+    "nle.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Instructions... What To Do When"
+    },
+    "frenchteachers.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Mark your calendars for our 100-year anniversary convention in Paris, July 7-9, 2027!"
+    },
+    "aatg.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "National German Exam Level 2-4 Registration Open"
+    },
+    "aatj.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Upcoming Events on the AATJ Calendar"
+    },
+    "classk12.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The 2026 CLASS Innovative Teaching Contest will be announced in April"
+    },
+    "aati-online.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "AATI Annual Conference 2027"
+    },
+    "actr.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "National Russian Essay Contest (NREC)"
+    },
+    "aatsp.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The American Association of Teachers of Spanish and Portuguese currently has information regarding its 2027 Conference."
+    },
+    "languageleague.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "World news: Latest news, breaking news, today's news stories from ..."
+    },
+    "startalk.info": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "National Geographic Society funds the best and brightest individuals dedicated to scientific discovery"
+    },
+    "beaverworks.ll.mit.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Please reach out to bwsi_admin@mit.edu to reserve the space."
+    },
+    "johnlockeinstitute.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Compete with students from over one hundred countries for prizes in philosophy, politics, economics, history"
+    },
+    "yre.global": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The YRE International competition takes place annually"
+    },
+    "read.gov/letters": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Letters About Literature | Read.gov | The Library of Congress"
+    },
+    "pso.princeton.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Princeton University Science Olympiad"
+    },
+    "jea.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "The JEA National Student Media Contests were held online and on-site during the Fall 2026 JEA/NSPA National High School"
+    },
+    "studentreportinglabs.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Apply to be a host for Season 7"
+    },
+    "dowjonesnewsfund.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "DJNF Announces 2026 Interns"
+    },
+    "quillandscroll.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Writing, Visual, Multimedia Contest Entries Open"
+    },
+    "press.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Scholarships"
+    },
+    "theadroitjournal.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Summer Mentorship Program — Details & Guidelines"
+    },
+    "acpwc.certiport.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "Adobe is changing the world through digital experiences."
+    },
+    "skillsusa.org": {
+      "status": "open",
+      "deadline": "2027-02-01",
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "direct_html",
+      "quote": "Enter the 2027 NLSC Pin and T-shirt Design Challenge — open to all dues-paying student members. Deadline: Feb. 1, 2027."
+    },
+    "pta.org/home/programs/reflections": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Registration for the 2026-2027 PTA Reflections program is now open!"
+    },
+    "aiga.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "AIGA, the professional association for design"
+    },
+    "dfcworld.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "The first-ever I CAN Children’s Earthshot Challenge and Awards was held in Mumbai"
+    },
+    "stemchallenge.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "National STEM Video Game Challenge"
+    },
+    "technovation.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Registration is open for Technovation Challenge."
+    },
+    "appinventor.mit.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Registration for the Global Appathon 2027 is open!"
+    },
+    "fbla.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "tsaweb.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "codeday.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Soon Applications for year-long career prep end soon."
+    },
+    "ten80education.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "html_plus_web",
+      "quote": "Get started. Renew. Register."
+    },
+    "designathon.nl": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-13",
+      "method": "web_search",
+      "quote": "No registration or application deadline information provided in the evidence."
     }
   },
-  "cursor": 105
+  "cursor": 126
 }
