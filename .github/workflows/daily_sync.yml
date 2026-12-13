@@ -2,21 +2,62 @@ name: Daily NexUp Activities Sync
 
 on:
   schedule:
-    - cron: "0 6 * * *"
+    # Запускается 2 раза в день (в 03:00 и 15:00 UTC), чтобы дедлайны всегда были свежими
+    - cron: '0 3,15 * * *'
   workflow_dispatch:
+    inputs:
+      verify_batch:
+        description: 'Сколько уникальных сайтов организаторов проверить за запуск'
+        required: false
+        default: '150'
+      discover_batch:
+        description: 'Сколько новых реальных карточек найти и сверить (до цели 3000+)'
+        required: false
+        default: '200'
+      force_recheck:
+        description: 'Принудительно перепроверить кэшированные сайты (true/false)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
 
 jobs:
-  update:
+  sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - run: pip install requests
-      - name: Run NexUp catalog updater
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4
+
+      - name: Verify organizer deadlines & sync 3,000+ opportunities to Supabase
         env:
           GEMINI_API_KEY: ${{ secrets.HAI }}
           SUPABASE_URL: "https://iyxadsquwlbogmhesalh.supabase.co"
           SUPABASE_SERVICE_KEY: ${{ secrets.HEYOO }}
+          TARGET_ACTIVE_COUNT: '3000'
+          MAX_VERIFY_PER_RUN: ${{ github.event.inputs.verify_batch || '150' }}
+          MAX_DISCOVER_PER_RUN: ${{ github.event.inputs.discover_batch || '200' }}
+          FORCE_RECHECK: ${{ github.event.inputs.force_recheck || 'false' }}
         run: python update_activities.py
+
+      - name: Persist verification cache (keeps verified deadlines across updates)
+        run: |
+          git config user.name "NexUp Sync Bot"
+          git config user.email "actions@nexup.tech"
+          if [ -f verification_cache.json ]; then
+            git add verification_cache.json
+            git diff --staged --quiet || git commit -m "chore: update verified deadlines cache [skip ci]"
+            git push
+          fi
