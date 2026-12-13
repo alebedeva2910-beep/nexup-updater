@@ -734,11 +734,12 @@ Below is text scraped RIGHT NOW from the organizer's official website and subpag
 \"\"\"
 
 TASK:
-1. Determine the REAL application/registration deadline for the current or upcoming season (relative to {TODAY_ISO}).
-2. NEVER invent, guess, or estimate a date that is not explicitly supported by the text.
-3. If the website explicitly says the current season already ended / registration is closed / "Mission Complete" and does NOT give an exact future date for the next season, return status="closed" and put the past deadline date (YYYY-MM-DD) if visible (or null if only "ended/closed" is shown).
-4. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-5. If the text does NOT clearly contain a deadline date (e.g. truncated, dynamic JS calendar, or on another page), return status="need_search".
+1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).
+2. NEVER confuse the competition/tournament/event date (e.g. "February 13, 2027 at MIT") with the registration deadline! If the text only shows the event/tournament date and does NOT state when registration closes, return status="need_search".
+3. NEVER invent, guess, or estimate a date that is not explicitly supported by the text. Only fill result_date if the website explicitly announces when results will be published (otherwise null).
+4. If the website explicitly says the current season already ended / registration is closed / "Mission Complete" and does NOT give an exact future registration deadline for the next season, return status="closed" and put the past deadline date (YYYY-MM-DD) if visible (or null if only "ended/closed" is shown).
+5. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
+6. If the text does NOT clearly contain the registration deadline (e.g. truncated, dynamic JS calendar, or on another subpage), return status="need_search".
 
 Return ONLY valid JSON with these exact keys:
 {{
@@ -781,10 +782,11 @@ Use Google Search to check the OFFICIAL website ({domain} / {url}) for the REAL 
 
 STRICT RULES:
 - Rely ONLY on official organizer announcements or authoritative olympiad portals (like olimpiada.ru for Russian olympiads).
-- NEVER guess or fabricate a deadline!
+- Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date as the registration deadline!
+- NEVER guess or fabricate a deadline or result_date! Leave result_date as null unless officially published.
 - If the current season has ALREADY ENDED (for example "Mission Complete", registration closed, competition already took place in {TODAY.year}) and the next season's exact registration deadline has NOT been officially published yet, return status="closed" and the past deadline date (YYYY-MM-DD) if known.
 - If registration is currently OPEN or upcoming with an officially published deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-- ONLY if no concrete date is officially announced anywhere for the current/next season (e.g. rolling admission or TBA), return status="unknown" and deadline=null.
+- ONLY if no concrete registration deadline is officially announced anywhere for the current/next season (e.g. rolling admission or TBA), return status="unknown" and deadline=null.
 
 Return ONLY raw JSON (no markdown, no explanation):
 {{
