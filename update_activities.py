@@ -2,19 +2,19 @@
 """
 NexUp Automated Opportunity Verifier & Catalog Updater (update_activities.py)
 =============================================================================
-1. Reads all existing activities from Supabase (paginated, no 1,000-row cap).
-2. Crawls each organizer's official website + relevant /dates /apply /сроки subpages.
-3. Uses Gemini AI (with automatic Google Search Grounding fallback for JS/SPA/blocked sites)
-   to extract the REAL current-season deadline from the organizer's site.
+1. Auto-discovers live Gemini models from GET /v1beta/models (zero 404 model failures)
+   and runs an explicit startup preflight test (fails loudly with exact error if key/API fails).
+2. Reads all existing activities from Supabase (paginated, no 1,000-row cap) and ensures all
+   69 flagship university/olympiad programs are synced & verified.
+3. Crawls each organizer's official website + /dates /apply /registration /сроки subpages.
+4. Uses Gemini AI + Google Search Grounding (plus automatic DuckDuckGo web-search fallback if
+   search grounding is unavailable on the key/model) to extract REAL registration deadlines.
    - NEVER invents or guesses fake dates.
-   - Marks finished seasons (e.g. NASA Space Apps "MISSION COMPLETE") as closed with their
-     real past deadline so NexUp hides them from active Search automatically.
-   - Only sets deadline=None ("Уточнить у организатора") when neither the organizer site
-     nor Google Search Grounding has any published date.
-4. Persists verified state in verification_cache.json + Supabase via UPSERT
+   - NEVER confuses the event/tournament date with the registration deadline.
+   - Marks finished seasons as closed with their real past deadline so NexUp hides them.
+5. Persists verified state in verification_cache.json + Supabase via UPSERT
    (existing verified deadlines are NEVER wiped on updates).
-5. Maintains 3,000+ active verified cards by discovering & live-verifying real
-   opportunities across all 66 subjects, Russia/CIS, USA, Europe, and Asia.
+6. Discovers & live-verifies real open opportunities across 66 subjects toward 3,000+ cards.
 """
 
 import concurrent.futures
@@ -25,12 +25,13 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 import urllib.parse
 import warnings
+from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from html.parser import HTMLParser
 import requests
 
 try:
@@ -52,19 +53,34 @@ SUPABASE_SERVICE_KEY = (
 ).strip()
 
 TARGET_ACTIVE_COUNT = int(os.environ.get("TARGET_ACTIVE_COUNT", "3000"))
-MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "120"))
-MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "180"))
+MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "150"))
+MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "200"))
 RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "7"))
 SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
-CONCURRENCY = int(os.environ.get("CONCURRENCY", "6"))
+CONCURRENCY = int(os.environ.get("CONCURRENCY", "4"))
+MIN_GEMINI_INTERVAL = float(os.environ.get("MIN_GEMINI_INTERVAL", "0.75"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
-GEMINI_MODELS = [
+# Fallback model list if /v1beta/models listing is unavailable
+DEFAULT_GEMINI_MODELS = [
     "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "gemini-flash-latest",
     "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.5-pro",
 ]
+
+# Runtime-discovered active models (populated by preflight_gemini)
+ACTIVE_PLAIN_MODELS: List[str] = list(DEFAULT_GEMINI_MODELS)
+ACTIVE_SEARCH_MODELS: List[str] = list(DEFAULT_GEMINI_MODELS)
+SEARCH_GROUNDING_SUPPORTED = True
+
+_GEMINI_LOCK = threading.Lock()
+_LAST_GEMINI_TS = 0.0
+_GEMINI_STATS = {"ok": 0, "err": 0, "logged_errors": 0}
+_DEAD_PLAIN_MODELS: Set[str] = set()
+_DEAD_SEARCH_MODELS: Set[str] = set()
 
 TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 TODAY_ISO = TODAY.isoformat()
@@ -193,34 +209,1406 @@ DISCOVERY_TYPES = [
     ("Программа", "Образовательные программы"),
 ]
 
-# Flagship real organizer seeds — deadlines are ALWAYS verified live by the script (never fake!)
+# All 69 flagship opportunities matching NexUp's top cards — deadlines are ALWAYS verified live
 FLAGSHIP_SEEDS = [
-    {"id": "act-global-1", "title": "Математический турнир Гарварда и MIT (HMMT)", "titleEn": "Harvard–MIT Mathematics Tournament (HMMT)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Кембридж (США)", "organizer": "Гарвардский университет и MIT", "url": "https://www.hmmt.co/"},
-    {"id": "act-global-2", "title": "Конкурс академических статей Гарварда (Harvard International Review)", "titleEn": "Harvard International Review Academic Writing Contest", "type": "Конкурс", "subject": "Научное письмо", "category": "Humanities", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Гарвардский университет", "url": "https://hir.harvard.edu/contest/"},
-    {"id": "act-global-5", "title": "Математический лагерь Стэнфордского университета (SUMaC)", "titleEn": "Stanford University Mathematics Camp (SUMaC)", "type": "Программа", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "Стэнфорд", "organizer": "Стэнфордский университет", "url": "https://sumac.spcs.stanford.edu/"},
-    {"id": "act-global-8", "title": "Научно-исследовательский институт MIT (RSI)", "titleEn": "MIT Research Science Institute (RSI)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Кембридж (США)", "organizer": "MIT", "url": "https://www.cee.org/programs/research-science-institute"},
-    {"id": "act-global-9", "title": "Программа грантов MIT THINK", "titleEn": "MIT THINK Scholars Program", "type": "Конкурс", "subject": "Инженерия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "MIT", "url": "https://think.mit.edu/"},
-    {"id": "act-global-11", "title": "Международная программа Йельского университета (YYGS)", "titleEn": "Yale Young Global Scholars (YYGS)", "type": "Программа", "subject": "Междисциплинарное", "category": "Social Sciences", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Нью-Хейвен", "organizer": "Йельский университет", "url": "https://globalscholars.yale.edu/"},
-    {"id": "act-global-20", "title": "Международная онлайн-олимпиада по физике PhysicsBowl (США)", "titleEn": "AAPT PhysicsBowl International Competition", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Американская ассоциация преподавателей физики (AAPT)", "url": "https://www.aapt.org/Programs/PhysicsBowl/"},
-    {"id": "act-global-21", "title": "Международный конкурс научных видео Breakthrough Junior Challenge", "titleEn": "Breakthrough Junior Challenge", "type": "Конкурс", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Фонд премии Breakthrough Prize", "url": "https://breakthroughjuniorchallenge.org/"},
-    {"id": "act-global-22", "title": "Олимпиада по информатике США (USACO)", "titleEn": "USA Computing Olympiad (USACO)", "type": "Олимпиада", "subject": "Информатика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "USACO", "url": "https://usaco.org/"},
-    {"id": "act-global-23", "title": "Международный турнир по кибербезопасности picoCTF (Карнеги-Меллон)", "titleEn": "Carnegie Mellon University picoCTF", "type": "Хакатон", "subject": "Кибербезопасность", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Университет Карнеги-Меллон", "url": "https://picoctf.org/"},
-    {"id": "act-global-24", "title": "Международный космический хакатон NASA Space Apps", "titleEn": "NASA International Space Apps Challenge", "type": "Хакатон", "subject": "Астрономия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "NASA", "url": "https://www.spaceappschallenge.org/"},
-    {"id": "act-global-25", "title": "Международный конкурс эссе Института Джона Локка (Оксфорд)", "titleEn": "John Locke Institute Global Essay Prize", "type": "Конкурс", "subject": "Философия", "category": "Humanities", "level": "Международный", "format": "Онлайн", "country": "Великобритания", "city": "Оксфорд", "organizer": "Институт Джона Локка (Оксфорд)", "url": "https://www.johnlockeinstitute.com/essay-competition"},
-    {"id": "act-global-29", "title": "Эксперимент на ускорителе ЦЕРН для школьников (Beamline for Schools)", "titleEn": "CERN Beamline for Schools (BL4S)", "type": "Исследование", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "Швейцария", "city": "Женева", "organizer": "ЦЕРН (Женева)", "url": "https://beamlineforschools.cern/"},
-    {"id": "act-global-38", "title": "Международная олимпиада по климату ClimateScience", "titleEn": "ClimateScience Olympiad", "type": "Олимпиада", "subject": "Климатология", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "Великобритания", "city": "", "organizer": "ClimateScience", "url": "https://climatescience.org/olympiad"},
-    {"id": "act-global-53", "title": "Международный конкурс школьного предпринимательства Diamond Challenge", "titleEn": "Diamond Challenge Youth Entrepreneurship Competition", "type": "Конкурс", "subject": "Предпринимательство", "category": "Business", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Университет Делавэра", "url": "https://diamondchallenge.org/"},
-    {"id": "act-cross-2", "title": "Всероссийский конкурс научно-исследовательских работ «Высший пилотаж»", "titleEn": "Higher Flight National Student Research Contest (HSE)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "НИУ ВШЭ", "url": "https://olymp.hse.ru/projects"},
-    {"id": "act-cross-3", "title": "Всероссийский конкурс научно-технологических проектов «Большие вызовы»", "titleEn": "Big Challenges Project Contest (Sirius)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Сочи", "organizer": "Образовательный центр «Сириус»", "url": "https://konkurs.sochisirius.ru"},
+    {
+        "id": "act-global-1",
+        "title": "Математический турнир Гарварда и MIT (HMMT)",
+        "titleEn": "Harvard–MIT Mathematics Tournament (HMMT)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Математика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "США",
+        "city": "Кембридж (США)",
+        "organizer": "Гарвардский университет и MIT",
+        "url": "https://www.hmmt.co/",
+        "paid": True,
+        "costRu": "$10–$15 взнос (есть финпомощь)",
+        "costEn": "$10–$15 fee (fee waivers available)",
+        "summaryRu": "Один из самых престижных математических турниров мира для старшеклассников, организуемый студентами Гарварда и MIT.",
+        "summaryEn": "One of the largest and most prestigious high school math competitions in the world, run by Harvard and MIT students."
+    },
+    {
+        "id": "act-global-2",
+        "title": "Конкурс академических статей Гарварда (Harvard International Review)",
+        "titleEn": "Harvard International Review Academic Writing Contest",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Научное письмо",
+        "category": "Humanities",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Журнал Гарвардского университета (Harvard International Review)",
+        "url": "https://hir.harvard.edu/contest/",
+        "paid": False,
+        "costRu": "Бесплатно / $15 взнос (есть гранты)",
+        "costEn": "Fee waivers available",
+        "summaryRu": "Международный конкурс академических статей для школьников от журнала Harvard International Review: политика, экономика, наука и общество.",
+        "summaryEn": "Global high school academic writing competition hosted by the Harvard International Review on global affairs, science, and policy."
+    },
+    {
+        "id": "act-global-3",
+        "title": "Модель ООН Гарвардского университета (HMUN)",
+        "titleEn": "Harvard Model United Nations (HMUN)",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Дипломатия",
+        "category": "Social Sciences",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "США",
+        "city": "Бостон",
+        "organizer": "Гарвардский университет",
+        "url": "https://www.harvardmun.org/",
+        "paid": True,
+        "costRu": "Есть финансовая помощь",
+        "costEn": "Financial aid available",
+        "summaryRu": "Легендарная Модель ООН от Гарвардского университета: дебаты, международные отношения и дипломатия для школьников со всего мира.",
+        "summaryEn": "Flagship international Model UN conference hosted by Harvard University for high school delegates worldwide."
+    },
+    {
+        "id": "act-global-4",
+        "title": "Летняя школа Гарварда — предуниверситетские программы",
+        "titleEn": "Harvard Pre-College & Secondary School Summer Program",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Кембридж (США)",
+        "organizer": "Гарвардский университет",
+        "url": "https://summer.harvard.edu/high-school-programs/",
+        "paid": True,
+        "costRu": "Доступна финансовая помощь",
+        "costEn": "Financial aid available",
+        "summaryRu": "Академические курсы университетского уровня от преподавателей Гарварда (онлайн и на кампусе) по 200+ предметам.",
+        "summaryEn": "College-level summer courses taught by Harvard faculty across 200+ subjects (online and on-campus)."
+    },
+    {
+        "id": "act-global-5",
+        "title": "Математический лагерь Стэнфордского университета (SUMaC)",
+        "titleEn": "Stanford University Mathematics Camp (SUMaC)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Математика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Стэнфорд",
+        "organizer": "Стэнфордский университет",
+        "url": "https://sumac.spcs.stanford.edu/",
+        "paid": True,
+        "costRu": "Гранты до 100% (need-based)",
+        "costEn": "Need-based aid up to 100%",
+        "summaryRu": "Интенсивная исследовательская математическая программа Стэнфордского университета для талантливых школьников (онлайн и очно).",
+        "summaryEn": "Intensive pure mathematics research and problem-solving camp hosted by Stanford University (online & residential)."
+    },
+    {
+        "id": "act-global-6",
+        "title": "Летние онлайн-институты Стэнфорда для школьников",
+        "titleEn": "Stanford Pre-Collegiate Summer Institutes",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Стэнфордский университет",
+        "url": "https://spcs.stanford.edu/programs/stanford-pre-collegiate-summer-institutes",
+        "paid": True,
+        "costRu": "Стипендии до 100%",
+        "costEn": "Financial aid up to 100%",
+        "summaryRu": "Онлайн-курсы Стэнфорда по ИИ, физике, биоинженерии, экономике, праву и гуманитарным наукам для старшеклассников.",
+        "summaryEn": "Live online Stanford enrichment courses in AI, physics, bioengineering, economics, law, and humanities."
+    },
+    {
+        "id": "act-global-7",
+        "title": "Математический турнир Стэнфорда (SMT)",
+        "titleEn": "Stanford Math Tournament (SMT)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Математика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Стэнфорд",
+        "organizer": "Стэнфордский университет",
+        "url": "https://www.stanfordmathtournament.com/",
+        "paid": False,
+        "costRu": "Бесплатно / символический взнос",
+        "costEn": "Low fee / fee waivers",
+        "summaryRu": "Ежегодный математический турнир Стэнфордского университета для команд школьников со всего мира (есть онлайн-дивизион).",
+        "summaryEn": "Annual math competition hosted by Stanford University students with an open online international division."
+    },
+    {
+        "id": "act-global-8",
+        "title": "Научно-исследовательский институт MIT (RSI) — бесплатное исследование",
+        "titleEn": "MIT Research Science Institute (RSI)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "США",
+        "city": "Кембридж (США)",
+        "organizer": "MIT и Центр научного образования (CEE)",
+        "url": "https://www.cee.org/programs/research-science-institute",
+        "paid": False,
+        "costRu": "100% бесплатно (полная стипендия)",
+        "costEn": "100% Free (Full scholarship)",
+        "summaryRu": "Самая престижная в мире полностью бесплатная летняя научная программа для старшеклассников на базе MIT.",
+        "summaryEn": "The world’s premier cost-free summer science & engineering research program hosted at MIT."
+    },
+    {
+        "id": "act-global-9",
+        "title": "Программа грантов MIT THINK — научный проект",
+        "titleEn": "MIT THINK Scholars Program",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Инженерия",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "MIT",
+        "url": "https://think.mit.edu/",
+        "paid": False,
+        "costRu": "Бесплатно + грант $1 000",
+        "costEn": "Free + $1,000 project grant",
+        "summaryRu": "Программа MIT, которая финансирует научные и инженерные идеи школьников и закрепляет за финалистами менторов из MIT.",
+        "summaryEn": "MIT student-run competition funding high school STEM research proposals with mentorship and $1,000 grants."
+    },
+    {
+        "id": "act-global-10",
+        "title": "Летний инженерный институт MIT (BWSI) — ИИ и космос",
+        "titleEn": "MIT Beaver Works Summer Institute (BWSI)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Искусственный интеллект",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Лаборатория Линкольна MIT",
+        "url": "https://beaverworks.ll.mit.edu/CMS/bw/bwsi",
+        "paid": False,
+        "costRu": "Бесплатно (онлайн-курсы открыты всем)",
+        "costEn": "Free (open online prerequisite courses)",
+        "summaryRu": "Инженерные онлайн-курсы и летние проекты MIT: автономные дроны, квантовые вычисления, CubeSat и ИИ.",
+        "summaryEn": "Project-based MIT STEM courses in autonomous vehicles, CubeSats, quantum computing, and AI."
+    },
+    {
+        "id": "act-global-11",
+        "title": "Международная программа Йельского университета (YYGS)",
+        "titleEn": "Yale Young Global Scholars (YYGS)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Междисциплинарное",
+        "category": "Social Sciences",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "США",
+        "city": "Нью-Хейвен",
+        "organizer": "Йельский университет",
+        "url": "https://globalscholars.yale.edu/",
+        "paid": True,
+        "costRu": "Щедрая финпомощь до 100%",
+        "costEn": "Need-based aid up to 100%",
+        "summaryRu": "Двухнедельная академическая программа Йельского университета для старшеклассников из 150+ стран: STEM, политика, право, экономика и литература.",
+        "summaryEn": "Two-week academic enrichment program at Yale University for students from 150+ countries across STEM, Politics, Law & Humanities."
+    },
+    {
+        "id": "act-global-12",
+        "title": "Математическая олимпиада Принстонского университета (PUMaC)",
+        "titleEn": "Princeton University Mathematics Competition (PUMaC)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Математика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "США",
+        "city": "Принстон",
+        "organizer": "Принстонский университет",
+        "url": "https://www.pumac.princeton.edu/",
+        "paid": False,
+        "costRu": "Бесплатно / минимальный взнос",
+        "costEn": "Minimal team fee / waivers",
+        "summaryRu": "Ежегодная международная математическая олимпиада Принстонского университета для команд старшеклассников.",
+        "summaryEn": "Annual high school math competition run by Princeton University Math Club."
+    },
+    {
+        "id": "act-global-13",
+        "title": "Онлайн-турнир по физике Принстонского университета (PUPC)",
+        "titleEn": "Princeton University Physics Competition (PUPC)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Физика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Принстон",
+        "organizer": "Принстонский университет",
+        "url": "https://pupc.princeton.edu/",
+        "paid": False,
+        "costRu": "Бесплатно (онлайн-тур)",
+        "costEn": "Free (Online division)",
+        "summaryRu": "Международный физический турнир Принстонского университета с открытым онлайн-раундом для школьников со всего мира.",
+        "summaryEn": "International physics competition hosted by Princeton University featuring an open global online division."
+    },
+    {
+        "id": "act-global-14",
+        "title": "Международный инвестиционный конкурс школы Уортон (UPenn)",
+        "titleEn": "Wharton Global High School Investment Competition (UPenn)",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Финансы и финтех",
+        "category": "Business",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Школа Уортон, Пенсильванский университет",
+        "url": "https://globalyouth.wharton.upenn.edu/investment-competition/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Бесплатный онлайн-конкурс бизнес-школы Уортон (UPenn) по управлению инвестиционным портфелем для команд школьников.",
+        "summaryEn": "Free global online investment simulation competition hosted by the Wharton School of the University of Pennsylvania."
+    },
+    {
+        "id": "act-global-15",
+        "title": "Предуниверситетские программы Колумбийского университета",
+        "titleEn": "Columbia University Pre-College Programs",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Междисциплинарное",
+        "category": "Humanities",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Нью-Йорк",
+        "organizer": "Колумбийский университет",
+        "url": "https://precollege.sps.columbia.edu/highschool/online-summer",
+        "paid": True,
+        "costRu": "Доступны стипендии",
+        "costEn": "Scholarships available",
+        "summaryRu": "Курсы Колумбийского университета в Нью-Йорке и онлайн: от нейронаук и программирования до права, архитектуры и креативного письма.",
+        "summaryEn": "Columbia University pre-college courses online and in NYC covering neuroscience, coding, law, architecture, and creative writing."
+    },
+    {
+        "id": "act-global-16",
+        "title": "Онлайн-программы Университета Райса (астрофизика, инженерия, медицина)",
+        "titleEn": "Rice University Precollege Online Program",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Астрономия",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Хьюстон",
+        "organizer": "Университет Райса",
+        "url": "https://precollege.rice.edu/",
+        "paid": True,
+        "costRu": "Доступна финансовая помощь",
+        "costEn": "Need-based scholarships available",
+        "summaryRu": "Онлайн-программы Университета Райса для старшеклассников: физиология, аэрокосмическая инженерия, геномная инженерия, бизнес и право.",
+        "summaryEn": "Online pre-college courses from Rice University in aerospace, genome engineering, medicine, law, and entrepreneurship."
+    },
+    {
+        "id": "act-global-17",
+        "title": "Онлайн-курсы Университета Джонса Хопкинса (CTY)",
+        "titleEn": "Johns Hopkins CTY Online Programs",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Биология",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Университет Джонса Хопкинса",
+        "url": "https://cty.jhu.edu/programs/online",
+        "paid": True,
+        "costRu": "Финансовая помощь до 100%",
+        "costEn": "Financial aid available",
+        "summaryRu": "Углублённые онлайн-курсы Университета Джонса Хопкинса по биомедицине, математике, астрофизике и анализу данных.",
+        "summaryEn": "Advanced online courses from Johns Hopkins University in biomedicine, mathematics, astrophysics, and data science."
+    },
+    {
+        "id": "act-global-18",
+        "title": "Летние исследования и курсы Чикагского университета",
+        "titleEn": "University of Chicago Summer Session",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Экономика",
+        "category": "Social Sciences",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Чикаго",
+        "organizer": "Чикагский университет",
+        "url": "https://summer.uchicago.edu/pre-college-programs",
+        "paid": True,
+        "costRu": "Стипендии для международных школьников",
+        "costEn": "Scholarships available",
+        "summaryRu": "Академические программы Чикагского университета: экономика, квантовая физика, биотехнологии и политическая философия.",
+        "summaryEn": "Pre-college courses at the University of Chicago in economics, quantum physics, biotechnology, and political philosophy."
+    },
+    {
+        "id": "act-global-19",
+        "title": "Академия программирования и ИИ Университета Беркли (ATDP)",
+        "titleEn": "UC Berkeley Academic Talent Development Program (ATDP)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Программирование",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "Беркли",
+        "organizer": "Калифорнийский университет в Беркли",
+        "url": "https://atdp.berkeley.edu/",
+        "paid": True,
+        "costRu": "Есть финансовая помощь",
+        "costEn": "Financial aid available",
+        "summaryRu": "Летняя академическая программа UC Berkeley для школьников по программированию, ИИ, математике и архитектуре.",
+        "summaryEn": "UC Berkeley summer enrichment program in programming, AI, mathematics, and architecture."
+    },
+    {
+        "id": "act-global-20",
+        "title": "Международная онлайн-олимпиада по физике PhysicsBowl (США)",
+        "titleEn": "AAPT PhysicsBowl International Competition",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Физика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Американская ассоциация преподавателей физики (AAPT)",
+        "url": "https://www.aapt.org/Programs/PhysicsBowl/",
+        "paid": False,
+        "costRu": "$10 взнос",
+        "costEn": "$10 registration fee",
+        "summaryRu": "Крупнейшая международная олимпиада по физике от Американской ассоциации преподавателей физики — 40 задач за 45 минут.",
+        "summaryEn": "Global 40-question, 45-minute physics competition organized by the American Association of Physics Teachers."
+    },
+    {
+        "id": "act-global-21",
+        "title": "Международный конкурс научных видео Breakthrough Junior Challenge",
+        "titleEn": "Breakthrough Junior Challenge",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Физика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Фонд премии Breakthrough Prize",
+        "url": "https://breakthroughjuniorchallenge.org/",
+        "paid": False,
+        "costRu": "Бесплатно · приз $250 000 на вуз",
+        "costEn": "Free · $250,000 college scholarship",
+        "summaryRu": "Сними 2-минутное видео, объясняющее сложную идею из физики, математики или биологии — главный приз $250 000 на обучение в вузе.",
+        "summaryEn": "Create a 2-minute video explaining a big idea in physics, math, or life sciences to win a $250,000 college scholarship."
+    },
+    {
+        "id": "act-global-22",
+        "title": "Олимпиада по информатике США (USACO) — открыта для всех стран",
+        "titleEn": "USA Computing Olympiad (USACO)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Информатика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "USACO (США)",
+        "url": "https://usaco.org/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "4 бесплатных онлайн-раунда в год по спортивному программированию (Bronze → Platinum), открытых для школьников из любых стран.",
+        "summaryEn": "Four free online algorithmic programming contests per year (Bronze to Platinum), open to pre-college students worldwide."
+    },
+    {
+        "id": "act-global-23",
+        "title": "Международный турнир по кибербезопасности picoCTF (Карнеги-Меллон)",
+        "titleEn": "Carnegie Mellon University picoCTF",
+        "type": "Хакатон",
+        "eventType": "Хакатоны и командные проекты",
+        "subject": "Кибербезопасность",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Университет Карнеги-Меллон (CMU)",
+        "url": "https://picoctf.org/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Бесплатное международное соревнование по кибербезопасности от Университета Карнеги-Меллон с тренировочной платформой.",
+        "summaryEn": "Free global cybersecurity capture-the-flag competition and learning platform built by Carnegie Mellon University."
+    },
+    {
+        "id": "act-global-24",
+        "title": "Международный космический хакатон NASA Space Apps (сезон 2026 завершён)",
+        "titleEn": "NASA International Space Apps Challenge (2026 completed)",
+        "type": "Хакатон",
+        "eventType": "Хакатоны и командные проекты",
+        "subject": "Астрономия",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "NASA и международные космические агентства",
+        "url": "https://www.spaceappschallenge.org/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Глобальный 48-часовой хакатон NASA на открытых данных спутников и телескопов: для инженеров, физиков, дизайнеров и программистов.",
+        "summaryEn": "Global 48-hour hackathon using open NASA data for coders, scientists, designers, and storytellers worldwide."
+    },
+    {
+        "id": "act-global-25",
+        "title": "Международный конкурс эссе Института Джона Локка (Оксфорд)",
+        "titleEn": "John Locke Institute Global Essay Prize (Oxford)",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Философия",
+        "category": "Humanities",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Великобритания",
+        "city": "Оксфорд",
+        "organizer": "Институт Джона Локка (Оксфорд)",
+        "url": "https://www.johnlockeinstitute.com/essay-competition",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Международный конкурс эссе в Оксфорде по 7 направлениям: философия, политика, экономика, история, психология, право и теология.",
+        "summaryEn": "Global essay competition judged by Oxford scholars across Philosophy, Politics, Economics, History, Psychology, Law & Theology."
+    },
+    {
+        "id": "act-global-26",
+        "title": "Конкурс эссе Тринити-колледжа Кембриджского университета",
+        "titleEn": "University of Cambridge — Trinity College Essay Prizes",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "История",
+        "category": "Humanities",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Великобритания",
+        "city": "Кембридж",
+        "organizer": "Тринити-колледж, Кембриджский университет",
+        "url": "https://www.trin.cam.ac.uk/undergraduate/essay-prizes/",
+        "paid": False,
+        "costRu": "Бесплатно · денежные призы",
+        "costEn": "Free · Cash prizes",
+        "summaryRu": "Престижные международные конкурсы эссе Тринити-колледжа Кембриджа по праву, экономике, политике, философии и истории.",
+        "summaryEn": "Prestigious international essay competitions hosted by Trinity College, Cambridge in Law, Economics, Politics, Philosophy & History."
+    },
+    {
+        "id": "act-global-27",
+        "title": "Конкурсы эссе колледжа Святого Иоанна (Кембридж)",
+        "titleEn": "University of Cambridge — St John’s College Competitions",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Литература",
+        "category": "Humanities",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Великобритания",
+        "city": "Кембридж",
+        "organizer": "Колледж Святого Иоанна, Кембриджский университет",
+        "url": "https://www.joh.cam.ac.uk/essay-competitions",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Открытые академические конкурсы Кембриджского университета по литературе, классическим языкам, праву и естественным наукам.",
+        "summaryEn": "Academic essay and subject competitions hosted by St John’s College, University of Cambridge."
+    },
+    {
+        "id": "act-global-28",
+        "title": "Конкурс научно-популярных статей Оксфордского университета",
+        "titleEn": "The Oxford Scientist Schools Science Writing Competition",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Научное письмо",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Великобритания",
+        "city": "Оксфорд",
+        "organizer": "Научный журнал Оксфордского университета",
+        "url": "https://oxsci.org/schools/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Конкурс научно-популярных статей от студенческого научного журнала Оксфордского университета — публикация в журнале.",
+        "summaryEn": "Science writing competition run by Oxford University’s student science magazine with publication for winners."
+    },
+    {
+        "id": "act-global-29",
+        "title": "Эксперимент на ускорителе ЦЕРН для школьников (Beamline for Schools)",
+        "titleEn": "CERN Beamline for Schools (BL4S)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Физика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Швейцария",
+        "city": "Женева",
+        "organizer": "ЦЕРН (Женева) и DESY (Гамбург)",
+        "url": "https://beamlineforschools.cern/",
+        "paid": False,
+        "costRu": "100% бесплатно (поездка оплачена)",
+        "costEn": "100% Free (fully funded trip)",
+        "summaryRu": "Команды школьников со всего мира предлагают свой эксперимент по физике частиц — победители едут в CERN (Швейцария) или DESY (Германия).",
+        "summaryEn": "Global physics competition where winning high school teams travel to CERN or DESY to run their own particle beamline experiment."
+    },
+    {
+        "id": "act-global-30",
+        "title": "Открытые научные программы и курсы ETH Цюрих",
+        "titleEn": "ETH Zurich — Youth Outreach & Open STEM Programs",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Инженерия",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Швейцария",
+        "city": "Цюрих",
+        "organizer": "Высшая техническая школа Цюриха (ETH)",
+        "url": "https://ethz.ch/en/studies/non-degree-courses.html",
+        "paid": False,
+        "costRu": "Бесплатно / стипендии",
+        "costEn": "Free / Scholarships",
+        "summaryRu": "Образовательные и исследовательские треки лучшего технического вуза континентальной Европы — ETH Цюрих.",
+        "summaryEn": "STEM outreach, summer research fellowships, and non-degree courses from ETH Zurich."
+    },
+    {
+        "id": "act-global-31",
+        "title": "Летние исследования и научные программы EPFL (Швейцария)",
+        "titleEn": "EPFL Science & Engineering Programs (Switzerland)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Информатика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Швейцария",
+        "city": "Лозанна",
+        "organizer": "Федеральная политехническая школа Лозанны (EPFL)",
+        "url": "https://www.epfl.ch/education/education-and-science-outreach/",
+        "paid": False,
+        "costRu": "Стипендии на проживание",
+        "costEn": "Funded fellowships available",
+        "summaryRu": "Научные программы, робототехника и летние стажировки в лабораториях EPFL в Лозанне.",
+        "summaryEn": "Science camps, robotics challenges, and research internships at EPFL in Lausanne, Switzerland."
+    },
+    {
+        "id": "act-global-32",
+        "title": "Международная летняя школа Имперского колледжа Лондона",
+        "titleEn": "Imperial College London Global Summer School",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Инженерия",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Великобритания",
+        "city": "Лондон",
+        "organizer": "Имперский колледж Лондона",
+        "url": "https://www.imperial.ac.uk/be-inspired/global-summer-school/",
+        "paid": True,
+        "costRu": "Академическая программа (16–17 лет)",
+        "costEn": "Academic residency (ages 16–17)",
+        "summaryRu": "Двухнедельная научная школа в Лондоне от Имперского колледжа: инженерия, медицина, наука о данных и физика.",
+        "summaryEn": "Two-week residential STEM summer school in London at Imperial College covering Engineering, Medicine, Data Science & Physics."
+    },
+    {
+        "id": "act-global-33",
+        "title": "Школьные научные лаборатории и программы ТУ Мюнхена (TUM)",
+        "titleEn": "Technical University of Munich (TUM) — Pre-University Programs",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Робототехника",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Германия",
+        "city": "Мюнхен",
+        "organizer": "Технический университет Мюнхена (TUM)",
+        "url": "https://www.tum.de/en/studies/before-your-studies/school-students",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Открытые научные программы, лекции и студенческие проекты Технического университета Мюнхена (TUM).",
+        "summaryEn": "Open STEM workshops, lectures, and student research programs at Technical University of Munich."
+    },
+    {
+        "id": "act-global-34",
+        "title": "Летняя программа Сьянс По в Париже для старшеклассников",
+        "titleEn": "Sciences Po Paris Pre-College Programme",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Политология",
+        "category": "Social Sciences",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Франция",
+        "city": "Париж",
+        "organizer": "Институт политических исследований Сьянс По (Париж)",
+        "url": "https://www.sciencespo.fr/summer/en/pre-college-programme/",
+        "paid": True,
+        "costRu": "Онлайн и кампус в Париже",
+        "costEn": "Online & On-Campus tracks",
+        "summaryRu": "Ведущая европейская школа политологии и международных отношений: онлайн-сессии и летний кампус в Париже и Реймсе.",
+        "summaryEn": "Europe’s leading social sciences university offering online and on-campus pre-college tracks in global affairs & policy."
+    },
+    {
+        "id": "act-global-35",
+        "title": "Летняя школа Университета Боккони для старшеклассников (Милан)",
+        "titleEn": "Bocconi University High School Summer School",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Экономика",
+        "category": "Business",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Италия",
+        "city": "Милан",
+        "organizer": "Университет Боккони (Милан)",
+        "url": "https://www.unibocconi.eu/en/programs/summer-school/summer-school-high-school-students",
+        "paid": True,
+        "costRu": "Есть гранты и скидки",
+        "costEn": "Merit tuition waivers available",
+        "summaryRu": "Летняя школа Университета Боккони в Милане по экономике, финансам, ИИ в бизнесе и международному праву.",
+        "summaryEn": "Two-week summer school in Milan at Bocconi University covering Economics, Finance, AI & International Law."
+    },
+    {
+        "id": "act-global-36",
+        "title": "Летние программы Амстердамского университета (UvA)",
+        "titleEn": "University of Amsterdam (UvA) Summer Programmes",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Социология",
+        "category": "Social Sciences",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Нидерланды",
+        "city": "Амстердам",
+        "organizer": "Амстердамский университет (UvA)",
+        "url": "https://www.uva.nl/en/education/summer-programmes/summer-programmes.html",
+        "paid": True,
+        "costRu": "Есть стипендии",
+        "costEn": "Scholarships available",
+        "summaryRu": "Международные летние программы Амстердамского университета: урбанистика, медиа, ИИ, психология и экономика.",
+        "summaryEn": "International summer courses at the University of Amsterdam in urban studies, media, AI, psychology & economics."
+    },
+    {
+        "id": "act-global-37",
+        "title": "Конкурс молодых учёных Европейского союза (EUCYS)",
+        "titleEn": "European Union Contest for Young Scientists (EUCYS)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Европа",
+        "city": "",
+        "organizer": "Европейская комиссия",
+        "url": "https://research-and-innovation.ec.europa.eu/funding/funding-opportunities/eucys_en",
+        "paid": False,
+        "costRu": "Бесплатно · премии до €7 000",
+        "costEn": "Free · Prizes up to €7,000",
+        "summaryRu": "Главный общеевропейский конкурс научных проектов молодых исследователей от Европейской комиссии.",
+        "summaryEn": "Flagship European science fair organized by the European Commission for top young scientists."
+    },
+    {
+        "id": "act-global-38",
+        "title": "Международная олимпиада по климату ClimateScience",
+        "titleEn": "ClimateScience Olympiad (Global)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Климатология",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Великобритания",
+        "city": "",
+        "organizer": "ClimateScience (Лондон)",
+        "url": "https://climatescience.org/olympiad",
+        "paid": False,
+        "costRu": "Бесплатно · призовой фонд $15 000",
+        "costEn": "Free · $15,000 prize pool",
+        "summaryRu": "Международная онлайн-олимпиада по решению климатических и экологических задач для школьников и студентов до 25 лет.",
+        "summaryEn": "Free global online competition challenging youth under 25 to design real climate solutions."
+    },
+    {
+        "id": "act-global-39",
+        "title": "Летний институт Университета Гонконга (HKU)",
+        "titleEn": "HKU Summer Institute (The University of Hong Kong)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Гонконг",
+        "city": "Гонконг",
+        "organizer": "Университет Гонконга (HKU)",
+        "url": "https://summerinstitute.hku.hk/programmes/",
+        "paid": True,
+        "costRu": "Доступны стипендии",
+        "costEn": "Scholarships available",
+        "summaryRu": "Летние академические и исследовательские программы ведущего университета Гонконга (HKU): ИИ, финансы, архитектура, медицина и право.",
+        "summaryEn": "Pre-university summer programmes at The University of Hong Kong spanning AI, finance, architecture, medicine, and law."
+    },
+    {
+        "id": "act-global-40",
+        "title": "Летний лагерь и конкурс инноваций HKUST (Гонконг)",
+        "titleEn": "HKUST International Summer Camp (Hong Kong)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Инженерия",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Гонконг",
+        "city": "Гонконг",
+        "organizer": "Гонконгский университет науки и технологий (HKUST)",
+        "url": "https://join.hkust.edu.hk/admissions/summer-camp",
+        "paid": True,
+        "costRu": "Частичное и полное покрытие расходов",
+        "costEn": "Subsidies & waivers available",
+        "summaryRu": "Международный летний лагерь Гонконгского университета науки и технологий (HKUST) для старшеклассников по инженерии, ИИ и бизнесу.",
+        "summaryEn": "International summer camp at HKUST in Hong Kong for talented high schoolers in engineering, AI, and business."
+    },
+    {
+        "id": "act-global-41",
+        "title": "Международная летняя школа Китайского университета Гонконга (CUHK)",
+        "titleEn": "CUHK International Summer School (Hong Kong)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Экономика",
+        "category": "Social Sciences",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Гонконг",
+        "city": "Гонконг",
+        "organizer": "Китайский университет Гонконга (CUHK)",
+        "url": "https://www.summer.cuhk.edu.hk/",
+        "paid": True,
+        "costRu": "Есть стипендии",
+        "costEn": "Scholarships available",
+        "summaryRu": "Летние курсы Китайского университета Гонконга (CUHK) по бизнесу, технологиям, востоковедению и естественным наукам.",
+        "summaryEn": "Summer academic & research tracks at The Chinese University of Hong Kong (CUHK)."
+    },
+    {
+        "id": "act-global-42",
+        "title": "Международная летняя школа Университета Цинхуа (Пекин)",
+        "titleEn": "Tsinghua University Global Summer School (Beijing)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Искусственный интеллект",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Китай",
+        "city": "Пекин",
+        "organizer": "Университет Цинхуа",
+        "url": "https://www.tsinghua.edu.cn/en/Admissions/Summer_Schools.htm",
+        "paid": False,
+        "costRu": "Бесплатно / полные стипендии",
+        "costEn": "Free / Full scholarships",
+        "summaryRu": "Международная летняя школа Университета Цинхуа — вуза №1 в Китае: ИИ, устойчивое развитие, инженерия и глобальная экономика.",
+        "summaryEn": "Flagship global summer school hosted by Tsinghua University (China #1) in AI, sustainability, engineering, and global leadership."
+    },
+    {
+        "id": "act-global-43",
+        "title": "Международная летняя школа Пекинского университета (PKU)",
+        "titleEn": "Peking University (PKU) International Summer School",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Востоковедение",
+        "category": "Humanities",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Китай",
+        "city": "Пекин",
+        "organizer": "Пекинский университет (PKU)",
+        "url": "https://www.isd.pku.edu.cn/HOME/ADMISSION/Short_term_Programs.htm",
+        "paid": True,
+        "costRu": "Стипендиальные программы",
+        "costEn": "Scholarships available",
+        "summaryRu": "Академические курсы Пекинского университета (PKU) для иностранных школьников и студентов: экономика, наука, культура и право.",
+        "summaryEn": "International academic programs at Peking University in Beijing across science, economics, culture, and law."
+    },
+    {
+        "id": "act-global-44",
+        "title": "Международная научная премия Яу для школьников (Цинхуа)",
+        "titleEn": "S.-T. Yau High School Science Award (Tsinghua)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Математика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Китай",
+        "city": "Пекин",
+        "organizer": "Университет Цинхуа (Центр Яу)",
+        "url": "https://www.yau-awards.com/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Престижнейший международный конкурс научных работ старшеклассников от Университета Цинхуа (математика, физика, химия, биология, информатика, экономика).",
+        "summaryEn": "Renowned global high school research award hosted by Tsinghua University across Math, Physics, Chemistry, Biology, CS & Economics."
+    },
+    {
+        "id": "act-global-45",
+        "title": "Летний практикум по информатике и наукам NUS (Сингапур)",
+        "titleEn": "NUS Summer Workshop & Research (Singapore)",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Информатика",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Сингапур",
+        "city": "Сингапур",
+        "organizer": "Национальный университет Сингапура (NUS)",
+        "url": "https://www.nus.edu.sg/gro/global-programmes/summer-and-winter-programmes",
+        "paid": True,
+        "costRu": "Стипендии для международных участников",
+        "costEn": "Scholarships available",
+        "summaryRu": "Проектные воркшопы и летние курсы Национального университета Сингапура (NUS — топ-10 мира) по ИИ, кибербезопасности и наукам.",
+        "summaryEn": "Hands-on summer workshops and courses at National University of Singapore (NUS) in AI, cybersecurity, and sciences."
+    },
+    {
+        "id": "act-global-46",
+        "title": "Международная летняя исследовательская школа KAIST (Южная Корея)",
+        "titleEn": "KAIST International Summer School (South Korea)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Робототехника",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Южная Корея",
+        "city": "Тэджон",
+        "organizer": "Корейский институт науки и технологий (KAIST)",
+        "url": "https://summer.kaist.ac.kr/",
+        "paid": True,
+        "costRu": "Гранты на обучение",
+        "costEn": "Tuition grants available",
+        "summaryRu": "Летняя исследовательская программа ведущего технологического университета Южной Кореи (KAIST): робототехника, ИИ, биоинженерия.",
+        "summaryEn": "Summer research and coursework at KAIST, South Korea’s premier science and technology university."
+    },
+    {
+        "id": "act-global-47",
+        "title": "Международные летние научные программы Токийского университета",
+        "titleEn": "University of Tokyo Global Summer Programs",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Биотехнологии",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Япония",
+        "city": "Токио",
+        "organizer": "Токийский университет",
+        "url": "https://www.u-tokyo.ac.jp/en/prospective-students/summer_programs.html",
+        "paid": False,
+        "costRu": "Полностью финансируемые стипендии",
+        "costEn": "Fully funded scholarships available",
+        "summaryRu": "Международные научные и летние программы Токийского университета по биотехнологиям, физике и инженерии.",
+        "summaryEn": "International research and summer courses at The University of Tokyo in biotechnology, physics, and engineering."
+    },
+    {
+        "id": "act-global-48",
+        "title": "Международная олимпиада по астрономии и астрофизике (IOAA)",
+        "titleEn": "International Olympiad on Astronomy and Astrophysics (IOAA)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Астрономия",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Международный",
+        "city": "",
+        "organizer": "Международный комитет IOAA",
+        "url": "https://www.ioaastrophysics.org/",
+        "paid": False,
+        "costRu": "Бесплатно (отбор через национальные туры)",
+        "costEn": "Free (via national qualifiers)",
+        "summaryRu": "Главная международная олимпиада мира по астрономии и астрофизике для старшеклассников.",
+        "summaryEn": "Premier annual international olympiad in astronomy and astrophysics for high school students."
+    },
+    {
+        "id": "act-global-49",
+        "title": "Международная олимпиада по экономике (IEO)",
+        "titleEn": "International Economics Olympiad (IEO)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Экономика",
+        "category": "Social Sciences",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Международный",
+        "city": "",
+        "organizer": "Международный комитет IEO",
+        "url": "https://ecolymp.org/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Международная олимпиада по экономике, финансовой грамотности и бизнес-кейсам для школьников со всего мира.",
+        "summaryEn": "Annual international competition in economics, financial literacy, and business cases for high schoolers."
+    },
+    {
+        "id": "act-global-50",
+        "title": "Международная олимпиада по нейронаукам Brain Bee",
+        "titleEn": "International Brain Bee Neuroscience Competition",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Нейронауки",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Международная олимпиада Brain Bee",
+        "url": "https://www.thebrainbee.org/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Глобальная олимпиада по нейробиологии и работе мозга для школьников 13–19 лет.",
+        "summaryEn": "Global neuroscience competition motivating teenagers to learn about the human brain."
+    },
+    {
+        "id": "act-global-51",
+        "title": "Международная олимпиада по лингвистике (IOL)",
+        "titleEn": "International Linguistics Olympiad (IOL)",
+        "type": "Олимпиада",
+        "eventType": "Олимпиады и соревнования",
+        "subject": "Лингвистика",
+        "category": "Humanities",
+        "level": "Международный",
+        "format": "Офлайн",
+        "country": "Международный",
+        "city": "",
+        "organizer": "Международный комитет IOL",
+        "url": "https://ioling.org/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Международная олимпиада по лингвистике: решение логических и языковых задач без предварительного знания редких языков.",
+        "summaryEn": "International science olympiad challenging students to solve linguistic puzzles using pure logic."
+    },
+    {
+        "id": "act-global-52",
+        "title": "Международный конкурс по синтетической биологии iGEM",
+        "titleEn": "iGEM High School Synthetic Biology Competition",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Биотехнологии",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "Франция",
+        "city": "Париж",
+        "organizer": "Фонд iGEM (Париж)",
+        "url": "https://competition.igem.org/",
+        "paid": True,
+        "costRu": "Доступны командные гранты",
+        "costEn": "Team impact grants available",
+        "summaryRu": "Крупнейшее мировое соревнование по синтетической биологии и генной инженерии с финалом в Париже.",
+        "summaryEn": "World’s premier synthetic biology competition culminating at the Grand Jamboree in Paris."
+    },
+    {
+        "id": "act-global-53",
+        "title": "Международный конкурс школьного предпринимательства Diamond Challenge",
+        "titleEn": "Diamond Challenge Youth Entrepreneurship Competition",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Предпринимательство",
+        "category": "Business",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "США",
+        "city": "",
+        "organizer": "Университет Делавэра",
+        "url": "https://diamondchallenge.org/",
+        "paid": False,
+        "costRu": "Бесплатно · призы до $100 000",
+        "costEn": "Free · Over $100,000 in prizes",
+        "summaryRu": "Международный конкурс стартапов и социальных проектов для старшеклассников от Университета Делавэра (США).",
+        "summaryEn": "Top-rated global entrepreneurship competition for high schoolers hosted by the University of Delaware."
+    },
+    {
+        "id": "act-cross-1",
+        "title": "Исследовательская программа Lumiere — индивидуальная работа с ментором",
+        "titleEn": "Lumiere Research Scholar Program — 1-on-1 Mentored Research",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Образовательная программа Lumiere",
+        "url": "https://www.lumiere-education.com",
+        "paid": True,
+        "costRu": "Гранты до 100% / стипендия",
+        "costEn": "Need-based aid up to 100%",
+        "summaryRu": "Подходит для всех направлений (физика, ИИ, биология, экономика, гуманитарные науки). Индивидуальное научное исследование с PhD-ментором и публикация.",
+        "summaryEn": "Open to all disciplines (STEM, AI, Economics, Humanities). Conduct 1-on-1 mentored research with a PhD scholar and write a publishable paper."
+    },
+    {
+        "id": "act-cross-2",
+        "title": "Всероссийский конкурс научно-исследовательских работ «Высший пилотаж» (НИР)",
+        "titleEn": "Higher Flight National Student Research Contest (NIR)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Национальный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "НИУ ВШЭ",
+        "url": "https://olymp.hse.ru/projects",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Крупнейший междисциплинарный конкурс исследовательских и проектных работ по 30+ направлениям. Даёт дополнительные баллы при поступлении.",
+        "summaryEn": "Flagship interdisciplinary research and project contest across 30+ academic tracks with university admission bonuses."
+    },
+    {
+        "id": "act-cross-3",
+        "title": "Всероссийский конкурс научно-технологических проектов «Большие вызовы»",
+        "titleEn": "Big Challenges Scientific & Tech Project Contest (Sirius)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Национальный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Образовательный центр «Сириус»",
+        "url": "https://konkurs.sochisirius.ru",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Подходит для всех направлений: наука, ИИ, биотех, космос, урбанистика и когнитивистика. Победители приглашаются на июльскую программу в «Сириус».",
+        "summaryEn": "Interdisciplinary research & engineering competition across 14 major directions; winners join the Sirius summer residency."
+    },
+    {
+        "id": "act-cross-4",
+        "title": "Младшая академия наук Нью-Йорка — глобальные исследовательские вызовы",
+        "titleEn": "NYAS Junior Academy — Global Innovation Challenges",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Нью-Йоркская академия наук",
+        "url": "https://www.nyas.org/learning/high-school-research-programs/",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Международная онлайн-программа командных исследований и проектов для школьников со всего мира в любых научных и технологических областях.",
+        "summaryEn": "Global virtual innovation challenges uniting students and STEM/interdisciplinary mentors worldwide."
+    },
+    {
+        "id": "act-cross-5",
+        "title": "Глобальная программа онлайн-исследований Pioneer Academics",
+        "titleEn": "Pioneer Academics Online Research Program",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Исследовательская программа Pioneer Academics",
+        "url": "https://pioneeracademics.com",
+        "paid": True,
+        "costRu": "Стипендии до 100%",
+        "costEn": "Scholarships up to 100%",
+        "summaryRu": "Академическое исследование университетского уровня по любому из 30+ направлений от астрофизики до истории и экономики.",
+        "summaryEn": "University-level mentored research across 30+ subjects from astrophysics to economics and literature."
+    },
+    {
+        "id": "act-cross-6",
+        "title": "Проектная и исследовательская академия Polygence",
+        "titleEn": "Polygence Research & Passion Project Academy",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Polygence",
+        "url": "https://www.polygence.org",
+        "paid": True,
+        "costRu": "Стипендиальная поддержка",
+        "costEn": "Scholarships available",
+        "summaryRu": "Создание собственного научного или прикладного проекта с наставником в любой выбранной области.",
+        "summaryEn": "Build an original research paper, prototype, or creative project with a mentor in any discipline."
+    },
+    {
+        "id": "act-cross-7",
+        "title": "Открытый междисциплинарный ИИ-хакатон: ИИ в науке, бизнесе и творчестве",
+        "titleEn": "Open Interdisciplinary AI Hackathon: AI for Science, Business & Arts",
+        "type": "Хакатон",
+        "eventType": "Хакатоны и командные проекты",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Яндекс Образование",
+        "url": "https://education.yandex.ru",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Хакатон по применению ИИ для любых специальностей — от медицины и физики до дизайна, права и медиа. Можно участвовать без глубокого кода.",
+        "summaryEn": "Open AI hackathon welcoming every discipline — from medicine and physics to design, law, and media."
+    },
+    {
+        "id": "act-cross-8",
+        "title": "Международный хакатон по ИИ и технологиям будущего — открытый трек",
+        "titleEn": "Global AI & Future Tech Hackathon — Open Track for All Majors",
+        "type": "Хакатон",
+        "eventType": "Хакатоны и командные проекты",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Международная лига хакатонов (MLH)",
+        "url": "https://devpost.com/hackathons",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "48-часовой международный хакатон: нужны исследователи, дизайнеры, аналитики, гуманитарии и разработчики.",
+        "summaryEn": "48-hour global hackathon needing researchers, designers, analysts, humanities thinkers, and developers."
+    },
+    {
+        "id": "act-cross-9",
+        "title": "Т-Образование: Междисциплинарный продуктовый и ИИ-хакатон",
+        "titleEn": "T-Education Interdisciplinary Product & AI Hackathon",
+        "type": "Хакатон",
+        "eventType": "Хакатоны и командные проекты",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Национальный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Т-Образование (Т-Банк)",
+        "url": "https://education.tbank.ru",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Решение реальных задач на стыке ИИ, экономики, дизайна и аналитики. Подходит участникам с любым профилем.",
+        "summaryEn": "Solve real-world challenges at the intersection of AI, economics, design, and analytics — open to all backgrounds."
+    },
+    {
+        "id": "act-cross-10",
+        "title": "Конкурс исследовательских работ «Шаг в будущее» (МГТУ им. Баумана)",
+        "titleEn": "Step Into the Future Research Forum (BMSTU)",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Национальный",
+        "format": "Офлайн",
+        "country": "",
+        "city": "",
+        "organizer": "МГТУ им. Баумана",
+        "url": "https://step-into-the-future.ru",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Междисциплинарный научный форум для школьников и студентов: инженерия, естественные, точные и социально-гуманитарные науки.",
+        "summaryEn": "National interdisciplinary research forum covering engineering, natural sciences, humanities, and social studies."
+    },
+    {
+        "id": "act-cross-11",
+        "title": "Международный конкурс эссе Института Джона Локка (7 направлений)",
+        "titleEn": "John Locke Institute Global Essay Prize (All Humanities & Social)",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Институт Джона Локка",
+        "url": "https://www.johnlockeinstitute.com/essay-competition",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Престижный международный конкурс академического письма по философии, политике, экономике, истории, праву, психологии и теологии.",
+        "summaryEn": "Prestigious global essay competition spanning philosophy, politics, economics, history, law, and psychology."
+    },
+    {
+        "id": "act-cross-12",
+        "title": "Сколтех и ФРИИ: Акселератор студенческих и школьных стартапов",
+        "titleEn": "Skoltech & IIDF Youth Startup & Innovation Accelerator",
+        "type": "Программа",
+        "eventType": "Образовательные программы",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Национальный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Сколтех / Сколково",
+        "url": "https://www.skoltech.ru",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Междисциплинарная программа запуска собственного проекта: от научной разработки и EdTech до медиа и социальных инициатив.",
+        "summaryEn": "Interdisciplinary accelerator helping students turn scientific, tech, media, or social ideas into real launches."
+    },
+    {
+        "id": "act-cross-13",
+        "title": "VK Образование: Открытый проектный спринт и хакатон",
+        "titleEn": "VK Education Open Project Sprint & Hackathon",
+        "type": "Хакатон",
+        "eventType": "Хакатоны и командные проекты",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Национальный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "VK Образование",
+        "url": "https://education.vk.company",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Командный спринт по созданию цифровых и креативных продуктов с менторами. Приглашаются участники любых направлений.",
+        "summaryEn": "Team sprint to build digital and creative products with mentors — open to students of every major."
+    },
+    {
+        "id": "act-cross-14",
+        "title": "Международный конкурс инноваций Конрада (все треки)",
+        "titleEn": "Conrad Challenge — Global Youth Innovation Competition",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Фонд Конрада",
+        "url": "https://www.conradchallenge.org",
+        "paid": False,
+        "costRu": "Бесплатно (отборочный)",
+        "costEn": "Free (initial round)",
+        "summaryRu": "Командный конкурс проектов на стыке науки, экологии, космоса, здоровья и предпринимательства для школьников 13–18 лет.",
+        "summaryEn": "Team innovation challenge across aerospace, energy, health, cyber-tech, and entrepreneurship."
+    },
+    {
+        "id": "act-cross-15",
+        "title": "Журнал молодых исследователей (JEI) — публикация школьных работ",
+        "titleEn": "Journal of Emerging Investigators (JEI) — Open Publishing",
+        "type": "Исследование",
+        "eventType": "Исследования и лаборатории",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Международный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Гарвардский журнал молодых исследователей (JEI)",
+        "url": "https://emerginginvestigators.org",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Рецензируемый научный журнал для публикации оригинальных исследований школьников по любым научным направлениям.",
+        "summaryEn": "Peer-reviewed journal publishing original middle and high school research across all scientific fields."
+    },
+    {
+        "id": "act-cross-16",
+        "title": "Грантовый конкурс молодёжных инициатив «ШУСТРИК» и «УМНИК»",
+        "titleEn": "FASIE Youth Innovation Grant Contest (SHUSTRIK / UMNIK)",
+        "type": "Конкурс",
+        "eventType": "Конкурсы и проекты",
+        "subject": "Междисциплинарное",
+        "category": "STEM",
+        "level": "Национальный",
+        "format": "Онлайн",
+        "country": "",
+        "city": "",
+        "organizer": "Фонд содействия инновациям",
+        "url": "https://fasie.ru",
+        "paid": False,
+        "costRu": "Бесплатно",
+        "costEn": "Free",
+        "summaryRu": "Поддержка прикладных и исследовательских проектов школьников и студентов по технологическим, экологическим и социальным трекам.",
+        "summaryEn": "Grant support for student prototypes and research across technology, ecology, and applied sciences."
+    }
 ]
 
 
 # =============================================================================
 # UTILITIES
 # =============================================================================
+def sanitize_log(text: str) -> str:
+    s = str(text or "")
+    if GEMINI_API_KEY:
+        s = s.replace(GEMINI_API_KEY, "***")
+    if SUPABASE_SERVICE_KEY:
+        s = s.replace(SUPABASE_SERVICE_KEY, "***")
+    return s
+
+
 def log(msg: str) -> None:
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
-    print(f"[{ts}] {msg}", flush=True)
+    print(f"[{ts}] {sanitize_log(msg)}", flush=True)
 
 
 def normalize_url(url: str) -> str:
@@ -296,8 +1684,6 @@ class SupabaseClient:
         self.col_types: Dict[str, str] = {}
 
     def discover_schema(self) -> Set[str]:
-        """Auto-detect exact columns of `activities` so upserts NEVER fail on unknown columns."""
-        # Method 1: PostgREST OpenAPI specification
         try:
             r = self.session.get(f"{self.url}/rest/v1/", timeout=15)
             if r.ok:
@@ -314,7 +1700,6 @@ class SupabaseClient:
         except Exception as exc:
             log(f"OpenAPI schema check note: {exc}")
 
-        # Method 2: Sample row inspection
         try:
             r = self.session.get(f"{self.url}/rest/v1/activities?select=*&limit=1", timeout=15)
             if r.ok:
@@ -330,7 +1715,6 @@ class SupabaseClient:
         return self.columns
 
     def fetch_all_activities(self) -> List[Dict[str, Any]]:
-        """Paginate through ALL rows in Supabase `activities` (bypasses 1,000-row cap)."""
         all_rows: List[Dict[str, Any]] = []
         page_size = 1000
         offset = 0
@@ -341,7 +1725,7 @@ class SupabaseClient:
                 headers=headers,
                 timeout=25,
             )
-            if r.status_code == 416:  # Range not satisfiable (past end)
+            if r.status_code == 416:
                 break
             if not r.ok:
                 raise RuntimeError(f"Supabase GET activities failed ({r.status_code}): {r.text[:300]}")
@@ -355,7 +1739,6 @@ class SupabaseClient:
         return all_rows
 
     def adapt_record_to_schema(self, rec: Dict[str, Any], allow_null_deadline: bool = True) -> Dict[str, Any]:
-        """Map canonical fields to either camelCase or snake_case columns present in the table."""
         aliases = {
             "titleEn": ["titleEn", "title_en"],
             "eventType": ["eventType", "event_type"],
@@ -393,7 +1776,6 @@ class SupabaseClient:
                 if not known_cols or k in known_cols:
                     out[k] = v
 
-        # Handle deadline & resultDate nullability safely
         for d_col in ("deadline", "resultDate", "result_date"):
             if d_col in out:
                 val = out[d_col]
@@ -422,7 +1804,6 @@ class SupabaseClient:
                 continue
 
             err_txt = r.text.lower()
-            # If deadline column is TEXT NOT NULL, retry with "" for unknown deadlines
             if "null value in column" in err_txt and "deadline" in err_txt:
                 payload2 = [self.adapt_record_to_schema(r, allow_null_deadline=False) for r in chunk]
                 r2 = self.session.post(
@@ -435,7 +1816,6 @@ class SupabaseClient:
                     saved += len(chunk)
                     continue
 
-            # Fallback: upsert one-by-one so 1 problematic record never blocks the rest
             log(f"Batch upsert warning ({r.status_code}): {r.text[:220]} — retrying individually.")
             for rec in chunk:
                 single = self.adapt_record_to_schema(rec, allow_null_deadline=True)
@@ -453,10 +1833,9 @@ class SupabaseClient:
 
 
 # =============================================================================
-# LIVE ORGANIZER WEBSITE CRAWLER (MAIN PAGE + DEADLINE SUBPAGES)
+# LIVE ORGANIZER WEBSITE CRAWLER & WEB SEARCH FALLBACK
 # =============================================================================
 def fetch_url_html(url: str, timeout: int = 12) -> Tuple[int, str, str]:
-    """Fetch HTML cleanly; gracefully retries without SSL verify for legacy .ru cert chains."""
     if not url or not url.startswith(("http://", "https://")):
         return 0, "", ""
     try:
@@ -569,12 +1948,10 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines()]
     lines = [ln for ln in lines if len(ln) >= 3]
 
-    # Prioritize title/hero lines + lines mentioning dates/deadlines
     hero = lines[:25]
     date_lines = []
     for i, ln in enumerate(lines[25:], start=25):
         if DATE_SNIPPET_RE.search(ln):
-            # Include 1 line of surrounding context
             if i > 0 and lines[i - 1] not in date_lines[-3:]:
                 date_lines.append(lines[i - 1])
             date_lines.append(ln)
@@ -586,7 +1963,6 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
 
 
 def crawl_organizer_site(url: str) -> Tuple[int, str]:
-    """Fetch organizer main page + up to 2 deadline/schedule subpages."""
     status, html, final_url = fetch_url_html(url)
     if status == 404 or status == 410:
         return status, ""
@@ -607,21 +1983,47 @@ def crawl_organizer_site(url: str) -> Tuple[int, str]:
     return status, combined
 
 
+def web_search_snippets(query: str, max_results: int = 6) -> str:
+    """Free live web search fallback via DuckDuckGo HTML if Gemini Search Grounding is unavailable."""
+    try:
+        r = requests.post(
+            "https://html.duckduckgo.com/html/",
+            data={"q": query},
+            headers={**HTTP_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
+            timeout=12,
+        )
+        if not r.ok or not r.text:
+            return ""
+        snippets: List[str] = []
+        if BeautifulSoup is not None:
+            soup = BeautifulSoup(r.text, "html.parser")
+            for res in soup.select(".result")[:max_results]:
+                t_el = res.select_one(".result__a")
+                s_el = res.select_one(".result__snippet")
+                u_el = res.select_one(".result__url")
+                title_s = t_el.get_text(" ", strip=True) if t_el else ""
+                snip_s = s_el.get_text(" ", strip=True) if s_el else ""
+                url_s = u_el.get_text(" ", strip=True) if u_el else ""
+                if title_s or snip_s:
+                    snippets.append(f"- {title_s} ({url_s}): {snip_s}")
+        return "\n".join(snippets)[:4500]
+    except Exception:
+        return ""
+
+
 # =============================================================================
-# GEMINI API CLIENT (MODEL FALLBACK + OPTIONAL GOOGLE SEARCH GROUNDING)
+# GEMINI API CLIENT (AUTO MODEL DISCOVERY + PREFLIGHT + FULL ERROR DIAGNOSTICS)
 # =============================================================================
 def extract_json_block(text: str) -> Any:
     if not text:
         return None
     cleaned = text.strip()
-    # Strip markdown code fences if present
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned)
     try:
         return json.loads(cleaned)
     except Exception:
         pass
-    # Try finding first {...} or [...]
     for open_ch, close_ch in (("{", "}"), ("[", "]")):
         start = cleaned.find(open_ch)
         end = cleaned.rfind(close_ch)
@@ -631,6 +2033,109 @@ def extract_json_block(text: str) -> Any:
             except Exception:
                 continue
     return None
+
+
+def _rank_model_name(name: str) -> Tuple[int, str]:
+    """Prefer fast, modern Gemini flash models that support Google Search grounding."""
+    n = name.lower()
+    if any(bad in n for bad in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "robotics", "computer-use", "vision", "learnlm")):
+        return (999, n)
+    if n == "gemini-2.5-flash":
+        return (1, n)
+    if n == "gemini-flash-latest":
+        return (2, n)
+    if "gemini-3" in n and "flash" in n and "lite" not in n:
+        return (3, n)
+    if "gemini-2.5-flash" in n and "lite" not in n:
+        return (4, n)
+    if "gemini-2.0-flash" in n and "lite" not in n:
+        return (5, n)
+    if "flash-lite" in n:
+        return (6, n)
+    if "flash" in n:
+        return (7, n)
+    if "gemini-2.5-pro" in n or "gemini-3" in n:
+        return (10, n)
+    if "pro" in n:
+        return (15, n)
+    return (50, n)
+
+
+def preflight_gemini() -> bool:
+    """
+    1. Queries GET /v1beta/models to auto-discover live models available on this API key.
+    2. Tests plain JSON generation and Google Search Grounding once before running the batch.
+    3. Prints exact diagnostics if the key is invalid, restricted, or out of quota.
+    """
+    global ACTIVE_PLAIN_MODELS, ACTIVE_SEARCH_MODELS, SEARCH_GROUNDING_SUPPORTED
+
+    log(f"Preflight check: validating GEMINI_API_KEY (length={len(GEMINI_API_KEY)}, prefix={GEMINI_API_KEY[:6]}...)...")
+    discovered: List[str] = []
+    try:
+        r = requests.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}&pageSize=100",
+            timeout=20,
+        )
+        if not r.ok:
+            log(f"ERROR: Gemini /v1beta/models returned HTTP {r.status_code}: {r.text[:350]}")
+            return False
+        models_raw = (r.json() or {}).get("models") or []
+        for m in models_raw:
+            methods = m.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            raw_name = str(m.get("name") or "")
+            short_name = raw_name.replace("models/", "").strip()
+            if not short_name.startswith("gemini"):
+                continue
+            rank, _ = _rank_model_name(short_name)
+            if rank < 999:
+                discovered.append(short_name)
+        discovered.sort(key=_rank_model_name)
+    except Exception as exc:
+        log(f"ERROR: Failed to reach Gemini API during preflight: {exc}")
+        return False
+
+    if not discovered:
+        log("WARNING: /v1beta/models returned 0 usable Gemini models; falling back to default list.")
+        discovered = list(DEFAULT_GEMINI_MODELS)
+    else:
+        log(f"Discovered {len(discovered)} live Gemini models. Top candidates: {discovered[:6]}")
+
+    ACTIVE_PLAIN_MODELS = discovered[:6]
+    ACTIVE_SEARCH_MODELS = discovered[:6]
+
+    # Preflight Test 1: Plain JSON generation
+    ok_plain, res_plain = call_gemini('Return ONLY valid JSON: {"ok": true}', use_search=False, expect_json=True, max_retries=2)
+    if not ok_plain:
+        log("FATAL: Gemini plain generateContent preflight FAILED on all discovered models. Check secret HAI / quota / billing.")
+        return False
+    log(f"Preflight Test 1 (plain JSON): PASSED -> {res_plain}")
+
+    # Preflight Test 2: Google Search Grounding
+    ok_search, res_search = call_gemini(
+        'Use Google Search to check what year it is today. Return ONLY raw JSON: {"ok": true}',
+        use_search=True,
+        expect_json=True,
+        max_retries=2,
+    )
+    if ok_search:
+        SEARCH_GROUNDING_SUPPORTED = True
+        log(f"Preflight Test 2 (Google Search Grounding): PASSED -> {res_search}")
+    else:
+        SEARCH_GROUNDING_SUPPORTED = False
+        log("Preflight Test 2 (Google Search Grounding): NOT SUPPORTED on this key/tier — switching to live DuckDuckGo web-search + Gemini extraction fallback!")
+    return True
+
+
+def _pace_gemini() -> None:
+    global _LAST_GEMINI_TS
+    with _GEMINI_LOCK:
+        now = time.monotonic()
+        wait = MIN_GEMINI_INTERVAL - (now - _LAST_GEMINI_TS)
+        if wait > 0:
+            time.sleep(wait)
+        _LAST_GEMINI_TS = time.monotonic()
 
 
 def call_gemini(
@@ -651,29 +2156,54 @@ def call_gemini(
     elif expect_json:
         body["generationConfig"]["responseMimeType"] = "application/json"
 
-    for model in GEMINI_MODELS:
+    models_pool = ACTIVE_SEARCH_MODELS if use_search else ACTIVE_PLAIN_MODELS
+    dead_set = _DEAD_SEARCH_MODELS if use_search else _DEAD_PLAIN_MODELS
+    candidate_models = [m for m in models_pool if m not in dead_set] or list(models_pool)
+
+    for model in candidate_models:
         endpoint = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={GEMINI_API_KEY}"
         )
         for attempt in range(max_retries):
+            _pace_gemini()
             try:
-                r = requests.post(endpoint, json=body, timeout=45)
+                r = requests.post(endpoint, json=body, timeout=50)
                 if r.status_code == 429:
-                    wait = (2 ** attempt) * 2.5 + random.uniform(0.4, 1.4)
+                    wait = (2 ** attempt) * 4.0 + random.uniform(0.5, 2.0)
+                    # Check if Google specified retryDelay
+                    m_delay = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', r.text)
+                    if m_delay:
+                        wait = min(35.0, float(m_delay.group(1)) + 1.0)
+                    if _GEMINI_STATS["logged_errors"] < 25:
+                        _GEMINI_STATS["logged_errors"] += 1
+                        log(f"Gemini 429 rate-limit on {model} (attempt {attempt + 1}/{max_retries}), sleeping {wait:.1f}s...")
                     time.sleep(wait)
                     continue
-                if r.status_code == 404:
-                    break  # Try next model
+                if r.status_code in (400, 404):
+                    err_snippet = r.text[:240].replace("\n", " ")
+                    if _GEMINI_STATS["logged_errors"] < 25:
+                        _GEMINI_STATS["logged_errors"] += 1
+                        log(f"Gemini HTTP {r.status_code} on {model} (search={use_search}): {err_snippet}")
+                    # Permanently skip model for this mode if not found or tool unsupported
+                    if r.status_code == 404 or "not found" in err_snippet.lower() or "not supported" in err_snippet.lower() or "google_search" in err_snippet.lower():
+                        dead_set.add(model)
+                    break
                 if not r.ok:
+                    if _GEMINI_STATS["logged_errors"] < 25:
+                        _GEMINI_STATS["logged_errors"] += 1
+                        log(f"Gemini HTTP {r.status_code} on {model}: {r.text[:220].replace(chr(10), ' ')}")
                     if attempt == max_retries - 1:
                         break
-                    time.sleep(1.5)
+                    time.sleep(2.0)
                     continue
 
                 data = r.json()
                 cands = data.get("candidates") or []
                 if not cands:
+                    if _GEMINI_STATS["logged_errors"] < 25:
+                        _GEMINI_STATS["logged_errors"] += 1
+                        log(f"Gemini empty candidates on {model}: {str(data)[:220]}")
                     break
                 parts = (cands[0].get("content") or {}).get("parts") or []
                 txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
@@ -682,24 +2212,28 @@ def call_gemini(
                 if expect_json:
                     parsed = extract_json_block(txt)
                     if parsed is not None:
+                        _GEMINI_STATS["ok"] += 1
                         return True, parsed
+                    if _GEMINI_STATS["logged_errors"] < 25:
+                        _GEMINI_STATS["logged_errors"] += 1
+                        log(f"Gemini non-JSON response on {model}: {txt[:180].replace(chr(10), ' ')}")
                 else:
+                    _GEMINI_STATS["ok"] += 1
                     return True, txt
-            except Exception:
-                time.sleep(1.5)
+            except Exception as exc:
+                if _GEMINI_STATS["logged_errors"] < 25:
+                    _GEMINI_STATS["logged_errors"] += 1
+                    log(f"Gemini request exception on {model}: {exc}")
+                time.sleep(2.0)
+
+    _GEMINI_STATS["err"] += 1
     return False, None
 
 
 # =============================================================================
-# AI DEADLINE VERIFICATION (DIRECT SITE + SEARCH GROUNDING FALLBACK)
+# AI DEADLINE VERIFICATION (DIRECT SITE + SEARCH GROUNDING / DDG FALLBACK)
 # =============================================================================
 def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
-    """
-    Checks the real current-season deadline directly from the organizer website,
-    falling back to Gemini Google Search Grounding if the page is JS-only/blocked
-    or lacks a clear date on the landing page.
-    NEVER fabricates a date.
-    """
     http_status, site_text = crawl_organizer_site(url)
 
     if http_status in (404, 410):
@@ -715,7 +2249,7 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
     # Step 1: Analyze crawled website text with Gemini
     has_useful_text = (
         http_status == 200
-        and len(site_text) >= 280
+        and len(site_text) >= 240
         and "enable javascript" not in site_text.lower()
         and "just a moment..." not in site_text.lower()
         and "checking your browser" not in site_text.lower()
@@ -729,9 +2263,9 @@ Organizer: "{organizer}"
 Official URL: {url}
 
 Below is text scraped RIGHT NOW from the organizer's official website and subpages:
-\"\"\"
+---
 {site_text}
-\"\"\"
+---
 
 TASK:
 1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).
@@ -774,9 +2308,10 @@ Return ONLY valid JSON with these exact keys:
                     "quote": quote,
                 }
 
-    # Step 2: Gemini with LIVE Google Search Grounding (handles SPAs like spaceappschallenge.org, Cloudflare, subpages)
+    # Step 2: Live web search (Gemini Google Search Grounding OR DuckDuckGo snippets + Gemini)
     domain = urllib.parse.urlsplit(url).netloc.lower().lstrip("www.")
-    prompt_search = f"""Today's exact date is {TODAY_ISO}.
+    if SEARCH_GROUNDING_SUPPORTED:
+        prompt_search = f"""Today's exact date is {TODAY_ISO}.
 Use Google Search to check the OFFICIAL website ({domain} / {url}) for the REAL registration/application deadline of:
 "{title}" (Organizer: {organizer}).
 
@@ -795,7 +2330,23 @@ Return ONLY raw JSON (no markdown, no explanation):
   "result_date": "YYYY-MM-DD" or null,
   "quote": "brief factual note with source"
 }}"""
-    ok_s, res_s = call_gemini(prompt_search, use_search=True, expect_json=True)
+        ok_s, res_s = call_gemini(prompt_search, use_search=True, expect_json=True)
+    else:
+        ddg_q = f"{title} {domain} registration deadline {TODAY.year} {TODAY.year + 1}"
+        snippets = web_search_snippets(ddg_q)
+        if not snippets:
+            return {"ok": True, "status": "unknown", "deadline": None, "result_date": None, "method": "no_snippets", "quote": ""}
+        prompt_ddg = f"""Today's exact date is {TODAY_ISO}.
+Opportunity: "{title}" (Organizer: {organizer}, URL: {url})
+Live web search snippets:
+---
+{snippets}
+---
+Extract the REAL official registration/application deadline (NOT the event/tournament date). Never invent dates.
+Return ONLY valid JSON:
+{{"status": "open" | "closed" | "unknown", "deadline": "YYYY-MM-DD" or null, "result_date": "YYYY-MM-DD" or null, "quote": "short quote"}}"""
+        ok_s, res_s = call_gemini(prompt_ddg, use_search=False, expect_json=True)
+
     if ok_s and isinstance(res_s, dict):
         st = str(res_s.get("status") or "").lower().strip()
         dl = res_s.get("deadline")
@@ -807,7 +2358,7 @@ Return ONLY raw JSON (no markdown, no explanation):
                 "status": "open",
                 "deadline": dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": "google_search",
+                "method": "google_search" if SEARCH_GROUNDING_SUPPORTED else "ddg_search",
                 "quote": quote,
             }
         if st == "closed":
@@ -817,7 +2368,7 @@ Return ONLY raw JSON (no markdown, no explanation):
                 "status": "closed",
                 "deadline": past_dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": "google_search",
+                "method": "google_search" if SEARCH_GROUNDING_SUPPORTED else "ddg_search",
                 "quote": quote,
             }
         if st == "unknown":
@@ -826,7 +2377,7 @@ Return ONLY raw JSON (no markdown, no explanation):
                 "status": "unknown",
                 "deadline": None,
                 "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": "google_search_unknown",
+                "method": "search_unknown",
                 "quote": quote,
             }
 
@@ -846,18 +2397,25 @@ def discover_real_opportunities(
     kind_ru: str,
     ev_type: str,
     existing_keys: Set[str],
-    count: int = 15,
+    count: int = 12,
 ) -> List[Dict[str, Any]]:
+    extra_context = ""
+    use_search_flag = SEARCH_GROUNDING_SUPPORTED
+    if not use_search_flag:
+        snips = web_search_snippets(f"{subj_en} {kind_ru} {region_en} high school student competition deadline {TODAY.year + 1}", max_results=8)
+        if snips:
+            extra_context = f"\nLive web search results to ground your answer:\n---\n{snips}\n---\n"
+
     prompt = f"""Today's exact date is {TODAY_ISO}.
-Use Google Search to find {count} REAL, currently open or upcoming student opportunities (ages 13–22) matching:
+{"Use Google Search to find" if use_search_flag else "Find"} {count} REAL, currently open or upcoming student opportunities (ages 13–22) matching:
 - Subject: {subj_ru} ({subj_en})
 - Region: {region_ru} ({region_en})
 - Type: {kind_ru} ({ev_type})
-
+{extra_context}
 CRITICAL REQUIREMENTS:
-1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant with its REAL official website URL (https://...). No invented URLs, no generic homepages if a specific program page exists.
+1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant with its REAL official website URL (https://...).
 2. Only include entry-level / open-registration opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").
-3. For each item, check its REAL official registration deadline >= {TODAY_ISO} (format YYYY-MM-DD). If genuinely TBA/rolling, put null (NEVER invent a fake date!).
+3. For each item, provide its REAL official REGISTRATION deadline >= {TODAY_ISO} (format YYYY-MM-DD). Do NOT confuse tournament date with registration deadline, and NEVER invent a fake date! Put null ONLY if genuinely TBA/rolling.
 4. Provide clean Russian (`title`, `summaryRu`, `whyRu`, `thinkRu`, `prizeRu`, `costRu`, `organizer`) AND English (`titleEn`, `summaryEn`, `whyEn`, `thinkEn`, `prizeEn`, `costEn`) fields.
 5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real `country` and `city` in Russian.
 
@@ -865,7 +2423,7 @@ Return ONLY a valid JSON array of objects with keys:
 title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn,
 deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, prizeRu, prizeEn"""
 
-    ok, data = call_gemini(prompt, use_search=True, expect_json=True)
+    ok, data = call_gemini(prompt, use_search=use_search_flag, expect_json=True)
     if not ok or not isinstance(data, list):
         return []
 
@@ -891,7 +2449,7 @@ deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, priz
         if dl and not is_valid_iso_date(str(dl)):
             dl = None
         if dl and str(dl) < TODAY_ISO:
-            continue  # Skip already expired discoveries
+            continue
 
         rd = raw.get("resultDate")
         if rd and not is_valid_iso_date(str(rd)):
@@ -944,7 +2502,6 @@ deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, priz
 # MAIN PIPELINE
 # =============================================================================
 def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[bool, int]:
-    """Return (should_verify, priority_score). Higher priority = check first."""
     if FORCE_RECHECK:
         return True, 100
     u_key = normalize_url(row.get("url", ""))
@@ -954,7 +2511,6 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
     entry = url_cache.get(u_key)
     dl = str(row.get("deadline") or "").strip()
 
-    # Never verified yet -> highest priority
     if not entry or not entry.get("verified_at"):
         return True, 90
 
@@ -964,17 +2520,14 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
     except Exception:
         return True, 85
 
-    # Unknown deadline -> recheck every 4 days in case organizer published dates
     if not dl or entry.get("status") == "unknown":
-        return (age_days >= 4), 75
+        return (age_days >= 3), 75
 
-    # Upcoming soon (< 14 days) -> recheck every SOON_RECHECK_DAYS
     if is_valid_iso_date(dl):
         days_left = (datetime.date.fromisoformat(dl) - TODAY).days
         if 0 <= days_left <= 14:
             return (age_days >= SOON_RECHECK_DAYS), 80
         if days_left < 0:
-            # Already expired — recheck once every 30 days in case next season opened!
             return (age_days >= 30), 20
 
     return (age_days >= RECHECK_DAYS), 50
@@ -1002,12 +2555,18 @@ def main() -> int:
         return 1
 
     log(f"=== NexUp Verified Deadline Sync started ({TODAY_ISO}) ===")
+
+    # 0. Mandatory Gemini API Preflight (auto-discovers live models + fails loudly if key/API broken!)
+    if not preflight_gemini():
+        log("ABORTING: Fix GEMINI_API_KEY (secret HAI) or Gemini API access before syncing.")
+        return 1
+
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
     sb.discover_schema()
     cache = load_cache()
     url_cache: Dict[str, Any] = cache.setdefault("urls", {})
 
-    # 1. Load all existing rows from Supabase (NEVER wipes existing verified data!)
+    # 1. Load all existing rows from Supabase
     existing_rows = sb.fetch_all_activities()
     log(f"Loaded {len(existing_rows)} existing rows from Supabase ({count_active(existing_rows)} active).")
 
@@ -1016,7 +2575,7 @@ def main() -> int:
     for r in existing_rows:
         existing_keys.add(make_stable_id(r.get("url", ""), r.get("title", "")))
 
-    # 2. Ensure flagship seeds exist in Supabase (so NASA, Harvard, MIT, HSE, MSU, Sirius are always live-verified!)
+    # 2. Ensure ALL 69 flagship seeds are in queue for live deadline verification
     seeds_to_add = [s for s in FLAGSHIP_SEEDS if s["id"] not in existing_by_id]
     if seeds_to_add:
         log(f"Adding {len(seeds_to_add)} flagship seed programs for live deadline verification...")
@@ -1024,7 +2583,7 @@ def main() -> int:
             existing_by_id[s["id"]] = dict(s)
             existing_rows.append(dict(s))
 
-    # 3. Group rows needing verification by unique URL (URL-level deduplication!)
+    # 3. Group rows needing verification by unique URL
     url_to_rows: Dict[str, List[Dict[str, Any]]] = {}
     url_priority: Dict[str, int] = {}
     for row in existing_rows:
@@ -1059,7 +2618,7 @@ def main() -> int:
             for u_key, res in pool.map(_worker, batch_urls):
                 if not res.get("ok"):
                     stats["transient_error"] += 1
-                    continue  # Keep existing verified deadline untouched on transient failure!
+                    continue
 
                 st = res["status"]
                 stats[st] = stats.get(st, 0) + 1
@@ -1071,6 +2630,7 @@ def main() -> int:
                     "method": res.get("method"),
                     "quote": res.get("quote", ""),
                 }
+                log(f"  Verified [{st}] {u_key[:55]} -> deadline={res.get('deadline')} ({res.get('method')})")
 
                 for row in url_to_rows[u_key]:
                     patched = dict(row)
@@ -1082,9 +2642,10 @@ def main() -> int:
                     updated_rows.append(patched)
                     existing_by_id[str(patched["id"])] = patched
 
+    log(f"Verification pass finished. Breakdown: {stats}")
     if updated_rows:
         n_saved = sb.upsert_activities(updated_rows)
-        log(f"Upserted {n_saved} verified rows to Supabase. Breakdown: {stats}")
+        log(f"Upserted {n_saved} verified rows to Supabase.")
 
     # 5. Replenish / grow catalog toward TARGET_ACTIVE_COUNT (3,000+) with live-verified discoveries
     current_active = count_active(list(existing_by_id.values()))
@@ -1097,7 +2658,7 @@ def main() -> int:
         cursor = int(cache.get("cursor") or 0)
         combos = len(SUBJECTS_66) * len(DISCOVERY_REGIONS) * len(DISCOVERY_TYPES)
         attempts = 0
-        max_calls = max(4, (to_discover // 12) + 3)
+        max_calls = max(6, (to_discover // 10) + 4)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
             idx = (cursor + attempts) % combos
@@ -1108,13 +2669,13 @@ def main() -> int:
             reg_ru, reg_en, lvl = DISCOVERY_REGIONS[r_idx]
             kind_ru, ev_type = DISCOVERY_TYPES[t_idx]
 
-            log(f"Discovering real open opportunities: {subj_ru} | {reg_ru} | {kind_ru} ...")
+            log(f"Discovering real open opportunities ({attempts + 1}/{max_calls}): {subj_ru} | {reg_ru} | {kind_ru} ...")
             batch = discover_real_opportunities(
-                subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type, existing_keys, count=15
+                subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type, existing_keys, count=12
             )
             attempts += 1
+            log(f"  Discovery returned {len(batch)} candidates.")
 
-            # Independently verify each discovered URL before saving!
             verified_batch: List[Dict[str, Any]] = []
             if batch:
                 def _verify_new(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1135,13 +2696,23 @@ def main() -> int:
                                 "quote": v.get("quote", ""),
                             }
                     if not v.get("ok"):
+                        # If grounded discovery already had a valid future deadline, verify URL isn't 404
+                        if SEARCH_GROUNDING_SUPPORTED and item.get("deadline") and is_valid_iso_date(str(item["deadline"])):
+                            st_code, _, _ = fetch_url_html(item["url"], timeout=8)
+                            if st_code not in (404, 410):
+                                return item
                         return None
                     if v.get("status") == "closed":
-                        return None  # Never add already closed events!
-                    item["deadline"] = v.get("deadline")
+                        return None
+                    # Prefer direct/verified deadline; if site is JS-only/unknown but search discovery found a concrete date, keep it
+                    if v.get("deadline"):
+                        item["deadline"] = v["deadline"]
+                        item["deadlineStatus"] = "open"
+                    elif not item.get("deadline"):
+                        item["deadline"] = None
+                        item["deadlineStatus"] = "unknown"
                     if v.get("result_date"):
                         item["resultDate"] = v["result_date"]
-                    item["deadlineStatus"] = v["status"]
                     item["verifiedAt"] = TODAY_ISO
                     return item
 
@@ -1149,6 +2720,7 @@ def main() -> int:
                     for v_item in pool.map(_verify_new, batch):
                         if v_item:
                             verified_batch.append(v_item)
+                            existing_by_id[str(v_item["id"])] = v_item
 
             if verified_batch:
                 n_ins = sb.upsert_activities(verified_batch)
@@ -1159,7 +2731,12 @@ def main() -> int:
 
     save_cache(cache)
     final_active = count_active(list(existing_by_id.values()))
+    log(f"Gemini API summary: ok={_GEMINI_STATS['ok']}, err={_GEMINI_STATS['err']}")
     log(f"=== Sync complete! Total verified active catalog: ~{final_active}+ ===")
+
+    if _GEMINI_STATS["ok"] <= 2 and _GEMINI_STATS["err"] > 5:
+        log("ERROR: Almost all Gemini calls failed during sync — failing workflow so issue is visible.")
+        return 1
     return 0
 
 
