@@ -64,11 +64,12 @@ CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json"
 
 # Fallback model list if /v1beta/models listing is unavailable
 DEFAULT_GEMINI_MODELS = [
-    "gemini-2.5-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
     "gemini-flash-latest",
+    "gemini-3.5-pro",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.5-pro",
 ]
 
 # Runtime-discovered active models (populated by preflight_gemini)
@@ -984,7 +985,7 @@ FLAGSHIP_SEEDS = [
         "country": "Гонконг",
         "city": "Гонконг",
         "organizer": "Университет Гонконга (HKU)",
-        "url": "https://summerinstitute.hku.hk/programmes/",
+        "url": "https://summerinstitute.hku.hk/",
         "paid": True,
         "costRu": "Доступны стипендии",
         "costEn": "Scholarships available",
@@ -1044,7 +1045,7 @@ FLAGSHIP_SEEDS = [
         "country": "Китай",
         "city": "Пекин",
         "organizer": "Университет Цинхуа",
-        "url": "https://www.tsinghua.edu.cn/en/Admissions/Summer_Schools.htm",
+        "url": "https://www.tsinghua.edu.cn/en/Admissions.htm",
         "paid": False,
         "costRu": "Бесплатно / полные стипендии",
         "costEn": "Free / Full scholarships",
@@ -1064,7 +1065,7 @@ FLAGSHIP_SEEDS = [
         "country": "Китай",
         "city": "Пекин",
         "organizer": "Пекинский университет (PKU)",
-        "url": "https://www.isd.pku.edu.cn/HOME/ADMISSION/Short_term_Programs.htm",
+        "url": "https://www.isd.pku.edu.cn/",
         "paid": True,
         "costRu": "Стипендиальные программы",
         "costEn": "Scholarships available",
@@ -1144,7 +1145,7 @@ FLAGSHIP_SEEDS = [
         "country": "Япония",
         "city": "Токио",
         "organizer": "Токийский университет",
-        "url": "https://www.u-tokyo.ac.jp/en/prospective-students/summer_programs.html",
+        "url": "https://www.u-tokyo.ac.jp/en/prospective-students/index.html",
         "paid": False,
         "costRu": "Полностью финансируемые стипендии",
         "costEn": "Fully funded scholarships available",
@@ -1833,7 +1834,7 @@ class SupabaseClient:
 
 
 # =============================================================================
-# LIVE ORGANIZER WEBSITE CRAWLER & WEB SEARCH FALLBACK
+# LIVE ORGANIZER WEBSITE CRAWLER, JINA SPA READER & MULTI-ENGINE SEARCH FALLBACK
 # =============================================================================
 def fetch_url_html(url: str, timeout: int = 12) -> Tuple[int, str, str]:
     if not url or not url.startswith(("http://", "https://")):
@@ -1854,6 +1855,36 @@ def fetch_url_html(url: str, timeout: int = 12) -> Tuple[int, str, str]:
             return 0, "", url
     except Exception:
         return 0, "", url
+
+
+def fetch_via_jina_reader(url: str, timeout: int = 18) -> str:
+    """Renders JS-heavy / Cloudflare-protected SPA pages into clean text via r.jina.ai."""
+    if not url or not url.startswith(("http://", "https://")):
+        return ""
+    try:
+        r = requests.get(
+            f"https://r.jina.ai/{url}",
+            headers={"User-Agent": HTTP_HEADERS["User-Agent"], "Accept": "text/plain"},
+            timeout=timeout,
+        )
+        if not r.ok or not r.text:
+            return ""
+        txt = r.text.strip()
+        if len(txt) < 120 or "just a moment" in txt[:400].lower():
+            return ""
+        lines = [re.sub(r"\s+", " ", ln).strip() for ln in txt.splitlines() if len(ln.strip()) >= 3]
+        hero = lines[:30]
+        date_lines = []
+        for i, ln in enumerate(lines[30:], start=30):
+            if DATE_SNIPPET_RE.search(ln):
+                if i > 0 and lines[i - 1] not in date_lines[-3:]:
+                    date_lines.append(lines[i - 1])
+                date_lines.append(ln)
+                if i + 1 < len(lines):
+                    date_lines.append(lines[i + 1])
+        return "\n".join(hero + ["---"] + date_lines[:150])[:10000]
+    except Exception:
+        return ""
 
 
 class _StdlibTextAndLinks(HTMLParser):
@@ -1899,11 +1930,29 @@ class _StdlibTextAndLinks(HTMLParser):
                 self.cur_a_text.append(s)
 
 
+def extract_structured_json_snippets(html: str) -> str:
+    """Pull date-relevant snippets from JSON-LD and __NEXT_DATA__ before stripping scripts."""
+    found: List[str] = []
+    for m in re.finditer(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, re.S | re.I):
+        raw = m.group(1).strip()
+        if raw and DATE_SNIPPET_RE.search(raw):
+            found.append(re.sub(r"\s+", " ", raw)[:1500])
+    m_next = re.search(r'<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>', html, re.S | re.I)
+    if m_next:
+        raw_next = m_next.group(1)
+        for dm in re.finditer(r'.{0,90}(?:deadline|registration|apply|202[6-8]|submission).{0,90}', raw_next, re.I):
+            found.append(re.sub(r"\s+", " ", dm.group(0)))
+            if len(found) >= 12:
+                break
+    return "\n".join(found)[:2500]
+
+
 def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List[str]]:
     if not html:
         return "", []
     base_host = urllib.parse.urlsplit(base_url).netloc.lower().lstrip("www.")
     raw_links: List[Tuple[str, str]] = []
+    structured_extra = extract_structured_json_snippets(html)
 
     if BeautifulSoup is not None:
         soup = BeautifulSoup(html, "html.parser")
@@ -1944,13 +1993,13 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
             scored_links.append((score, abs_url))
 
     scored_links.sort(key=lambda x: x[0], reverse=True)
-    top_sublinks = [u for _, u in scored_links[:2]]
+    top_sublinks = [u for _, u in scored_links[:4]]
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines()]
     lines = [ln for ln in lines if len(ln) >= 3]
 
-    hero = lines[:25]
+    hero = lines[:30]
     date_lines = []
-    for i, ln in enumerate(lines[25:], start=25):
+    for i, ln in enumerate(lines[30:], start=30):
         if DATE_SNIPPET_RE.search(ln):
             if i > 0 and lines[i - 1] not in date_lines[-3:]:
                 date_lines.append(lines[i - 1])
@@ -1958,57 +2007,139 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
             if i + 1 < len(lines):
                 date_lines.append(lines[i + 1])
 
-    merged = "\n".join(hero + ["---"] + date_lines[:140])
-    return merged[:9500], top_sublinks
+    merged_parts = hero + ["---"] + date_lines[:150]
+    if structured_extra:
+        merged_parts.extend(["--- STRUCTURED DATA ---", structured_extra])
+    return "\n".join(merged_parts)[:10500], top_sublinks
 
 
 def crawl_organizer_site(url: str) -> Tuple[int, str]:
     status, html, final_url = fetch_url_html(url)
-    if status == 404 or status == 410:
-        return status, ""
-    if not html:
-        return status, ""
 
-    main_text, sublinks = extract_clean_text_and_sublinks(html, final_url or url)
-    parts = [f"[MAIN PAGE: {final_url or url}]\n{main_text}"]
+    # If a deep subpage moved (404/410), automatically try the domain root before giving up!
+    if status in (404, 410):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.path and parsed.path not in ("/", ""):
+            root_url = f"{parsed.scheme}://{parsed.netloc}/"
+            r_st, r_html, r_fin = fetch_url_html(root_url, timeout=10)
+            if r_st == 200 and r_html:
+                status, html, final_url = r_st, r_html, r_fin
 
-    for sub in sublinks:
-        st_sub, html_sub, fin_sub = fetch_url_html(sub, timeout=10)
-        if st_sub == 200 and html_sub:
-            sub_text, _ = extract_clean_text_and_sublinks(html_sub, fin_sub or sub)
-            if sub_text:
-                parts.append(f"\n[SUBPAGE: {fin_sub or sub}]\n{sub_text[:4500]}")
+    parts: List[str] = []
+    if status == 200 and html:
+        main_text, sublinks = extract_clean_text_and_sublinks(html, final_url or url)
+        if len(main_text) >= 180 and "enable javascript" not in main_text.lower() and "just a moment" not in main_text.lower():
+            parts.append(f"[MAIN PAGE: {final_url or url}]\n{main_text}")
+            for sub in sublinks[:3]:
+                st_sub, html_sub, fin_sub = fetch_url_html(sub, timeout=9)
+                if st_sub == 200 and html_sub:
+                    sub_text, _ = extract_clean_text_and_sublinks(html_sub, fin_sub or sub)
+                    if sub_text:
+                        parts.append(f"\n[SUBPAGE: {fin_sub or sub}]\n{sub_text[:3500]}")
 
-    combined = "\n".join(parts)[:13500]
+    # If direct HTML failed, was JS-only, or lacked dates, try Jina Reader (renders SPA/JS cleanly!)
+    combined = "\n".join(parts)[:14000]
+    if not combined or len(combined) < 300:
+        jina_txt = fetch_via_jina_reader(final_url or url)
+        if jina_txt:
+            combined = f"[RENDERED PAGE: {final_url or url}]\n{jina_txt}"[:13500]
+            status = 200
+
     return status, combined
 
 
-def web_search_snippets(query: str, max_results: int = 6) -> str:
-    """Free live web search fallback via DuckDuckGo HTML if Gemini Search Grounding is unavailable."""
+def web_search_snippets(query: str, max_results: int = 8) -> Tuple[str, List[str]]:
+    """
+    Multi-engine live web search fallback that works reliably from GitHub Actions IPs:
+    1. Bing Search RSS (rarely blocked on datacenter IPs)
+    2. Google News RSS (great for recent 2026/2027 announcements)
+    3. DuckDuckGo Lite fallback
+    Returns (formatted_snippets, top_urls).
+    """
+    snippets: List[str] = []
+    urls: List[str] = []
+    seen_u: Set[str] = set()
+
+    def _add(title_s: str, link_s: str, desc_s: str) -> None:
+        if not title_s and not desc_s:
+            return
+        snippets.append(f"- {title_s} ({link_s}): {desc_s}")
+        if link_s and link_s.startswith(("http://", "https://")):
+            nu = normalize_url(link_s)
+            if nu not in seen_u and "bing.com" not in nu and "news.google.com" not in nu:
+                seen_u.add(nu)
+                urls.append(link_s)
+
+    # Engine 1: Bing Search RSS (XML, zero JS/CAPTCHA)
     try:
-        r = requests.post(
-            "https://html.duckduckgo.com/html/",
-            data={"q": query},
-            headers={**HTTP_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
+        r = requests.get(
+            "https://www.bing.com/search",
+            params={"format": "rss", "q": query},
+            headers={
+                "User-Agent": HTTP_HEADERS["User-Agent"],
+                "Accept": "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
+            },
             timeout=12,
         )
-        if not r.ok or not r.text:
-            return ""
-        snippets: List[str] = []
-        if BeautifulSoup is not None:
-            soup = BeautifulSoup(r.text, "html.parser")
-            for res in soup.select(".result")[:max_results]:
-                t_el = res.select_one(".result__a")
-                s_el = res.select_one(".result__snippet")
-                u_el = res.select_one(".result__url")
-                title_s = t_el.get_text(" ", strip=True) if t_el else ""
-                snip_s = s_el.get_text(" ", strip=True) if s_el else ""
-                url_s = u_el.get_text(" ", strip=True) if u_el else ""
-                if title_s or snip_s:
-                    snippets.append(f"- {title_s} ({url_s}): {snip_s}")
-        return "\n".join(snippets)[:4500]
+        if r.ok and "<item>" in r.text:
+            for m in re.finditer(r"<item>(.*?)</item>", r.text, re.S):
+                block = m.group(1)
+                tm = re.search(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", block, re.S)
+                lm = re.search(r"<link>(.*?)</link>", block, re.S)
+                dm = re.search(r"<description>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</description>", block, re.S)
+                t_s = re.sub(r"<[^>]+>", "", tm.group(1)).strip() if tm else ""
+                l_s = lm.group(1).strip() if lm else ""
+                d_s = re.sub(r"<[^>]+>", "", dm.group(1)).strip() if dm else ""
+                _add(t_s, l_s, d_s)
+                if len(snippets) >= max_results:
+                    break
     except Exception:
-        return ""
+        pass
+
+    # Engine 2: DuckDuckGo Lite if Bing RSS returned few items
+    if len(snippets) < 3:
+        try:
+            r2 = requests.post(
+                "https://lite.duckduckgo.com/lite/",
+                data={"q": query},
+                headers={**HTTP_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
+                timeout=12,
+            )
+            if r2.ok and r2.text and BeautifulSoup is not None:
+                soup = BeautifulSoup(r2.text, "html.parser")
+                links = soup.select("a.result-link")
+                snips = soup.select("td.result-snippet")
+                for idx, a_el in enumerate(links[:max_results]):
+                    t_s = a_el.get_text(" ", strip=True)
+                    l_s = (a_el.get("href") or "").strip()
+                    d_s = snips[idx].get_text(" ", strip=True) if idx < len(snips) else ""
+                    _add(t_s, l_s, d_s)
+        except Exception:
+            pass
+
+    # Engine 3: Google News RSS (fresh press announcements)
+    if len(snippets) < 3:
+        try:
+            r3 = requests.get(
+                "https://news.google.com/rss/search",
+                params={"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"},
+                headers={"User-Agent": HTTP_HEADERS["User-Agent"]},
+                timeout=10,
+            )
+            if r3.ok and "<item>" in r3.text:
+                for m in re.finditer(r"<item>(.*?)</item>", r3.text, re.S):
+                    block = m.group(1)
+                    tm = re.search(r"<title>(.*?)</title>", block, re.S)
+                    pm = re.search(r"<pubDate>(.*?)</pubDate>", block, re.S)
+                    t_s = re.sub(r"<[^>]+>", "", tm.group(1)).strip() if tm else ""
+                    p_s = pm.group(1).strip() if pm else ""
+                    _add(t_s, "", f"Published: {p_s}")
+                    if len(snippets) >= max_results:
+                        break
+        except Exception:
+            pass
+
+    return "\n".join(snippets)[:5500], urls[:3]
 
 
 # =============================================================================
@@ -2036,36 +2167,75 @@ def extract_json_block(text: str) -> Any:
 
 
 def _rank_model_name(name: str) -> Tuple[int, str]:
-    """Prefer fast, modern Gemini flash models that support Google Search grounding."""
+    """Select fast text/reasoning Gemini models only — strictly exclude image/audio/deprecated models."""
     n = name.lower()
-    if any(bad in n for bad in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "robotics", "computer-use", "vision", "learnlm")):
+    excluded = (
+        "embedding", "aqa", "imagen", "image", "veo", "tts", "audio",
+        "robotics", "computer-use", "vision", "learnlm", "live", "nano", "banana",
+    )
+    if any(bad in n for bad in excluded):
         return (999, n)
-    if n == "gemini-2.5-flash":
+    if n in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"):
+        return (90, n)  # Deprecated for new keys — only use as absolute last resort
+    if n == "gemini-3.5-flash":
         return (1, n)
-    if n == "gemini-flash-latest":
+    if n == "gemini-3.5-flash-lite":
         return (2, n)
-    if "gemini-3" in n and "flash" in n and "lite" not in n:
+    if "gemini-3.5-flash" in n:
         return (3, n)
-    if "gemini-2.5-flash" in n and "lite" not in n:
+    if "gemini-3" in n and "flash" in n and "lite" not in n:
         return (4, n)
-    if "gemini-2.0-flash" in n and "lite" not in n:
+    if "gemini-3" in n and "flash-lite" in n:
         return (5, n)
-    if "flash-lite" in n:
+    if n == "gemini-flash-latest":
         return (6, n)
-    if "flash" in n:
+    if n == "gemini-2.5-flash-lite":
         return (7, n)
-    if "gemini-2.5-pro" in n or "gemini-3" in n:
-        return (10, n)
+    if "flash-lite" in n:
+        return (8, n)
+    if "flash" in n:
+        return (9, n)
+    if "gemini-3.5-pro" in n or "gemini-3-pro" in n:
+        return (12, n)
     if "pro" in n:
-        return (15, n)
+        return (16, n)
     return (50, n)
+
+
+def _single_gemini_probe(model: str, use_search: bool) -> Tuple[bool, str]:
+    """Quick single-model probe used during preflight to pinpoint exact working models."""
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+    if use_search:
+        body: Dict[str, Any] = {
+            "contents": [{"parts": [{"text": "Use Google Search to check what year it is now. Answer briefly with the year and OK."}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {"temperature": 0.0},
+        }
+    else:
+        body = {
+            "contents": [{"parts": [{"text": 'Return ONLY valid JSON: {"ok": true}'}]}],
+            "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+        }
+    try:
+        r = requests.post(endpoint, json=body, timeout=25)
+        if not r.ok:
+            return False, f"HTTP {r.status_code}: {r.text[:220].replace(chr(10), ' ')}"
+        data = r.json()
+        cands = data.get("candidates") or []
+        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+        txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+        if not txt:
+            return False, "empty text response"
+        return True, txt[:120]
+    except Exception as exc:
+        return False, str(exc)
 
 
 def preflight_gemini() -> bool:
     """
-    1. Queries GET /v1beta/models to auto-discover live models available on this API key.
-    2. Tests plain JSON generation and Google Search Grounding once before running the batch.
-    3. Prints exact diagnostics if the key is invalid, restricted, or out of quota.
+    1. Queries GET /v1beta/models to auto-discover live text models (excluding image/audio models).
+    2. Probes each top candidate individually to lock in the EXACT working plain model AND search-grounding model.
+    3. Fails loudly with exact error if the API key is invalid or out of quota.
     """
     global ACTIVE_PLAIN_MODELS, ACTIVE_SEARCH_MODELS, SEARCH_GROUNDING_SUPPORTED
 
@@ -2097,34 +2267,50 @@ def preflight_gemini() -> bool:
         return False
 
     if not discovered:
-        log("WARNING: /v1beta/models returned 0 usable Gemini models; falling back to default list.")
+        log("WARNING: /v1beta/models returned 0 usable text models; falling back to default list.")
         discovered = list(DEFAULT_GEMINI_MODELS)
     else:
-        log(f"Discovered {len(discovered)} live Gemini models. Top candidates: {discovered[:6]}")
+        log(f"Discovered {len(discovered)} live text Gemini models. Top candidates: {discovered[:8]}")
 
-    ACTIVE_PLAIN_MODELS = discovered[:6]
-    ACTIVE_SEARCH_MODELS = discovered[:6]
+    # Probe top candidates for plain JSON mode
+    working_plain: List[str] = []
+    for m in discovered[:7]:
+        ok_m, info_m = _single_gemini_probe(m, use_search=False)
+        if ok_m:
+            log(f"  Plain probe PASSED on {m} -> {info_m}")
+            working_plain.append(m)
+            if len(working_plain) >= 3:
+                break
+        else:
+            log(f"  Plain probe skipped {m}: {info_m}")
+            _DEAD_PLAIN_MODELS.add(m)
 
-    # Preflight Test 1: Plain JSON generation
-    ok_plain, res_plain = call_gemini('Return ONLY valid JSON: {"ok": true}', use_search=False, expect_json=True, max_retries=2)
-    if not ok_plain:
-        log("FATAL: Gemini plain generateContent preflight FAILED on all discovered models. Check secret HAI / quota / billing.")
+    if not working_plain:
+        log("FATAL: Gemini plain generateContent preflight FAILED on all discovered models. Check secret HAI / quota.")
         return False
-    log(f"Preflight Test 1 (plain JSON): PASSED -> {res_plain}")
+    ACTIVE_PLAIN_MODELS = working_plain
 
-    # Preflight Test 2: Google Search Grounding
-    ok_search, res_search = call_gemini(
-        'Use Google Search to check what year it is today. Return ONLY raw JSON: {"ok": true}',
-        use_search=True,
-        expect_json=True,
-        max_retries=2,
-    )
-    if ok_search:
+    # Probe working models for Google Search Grounding (without forcing JSON so prose answers still pass!)
+    working_search: List[str] = []
+    for m in working_plain + [x for x in discovered[:7] if x not in working_plain]:
+        ok_s, info_s = _single_gemini_probe(m, use_search=True)
+        if ok_s:
+            log(f"  Google Search Grounding PASSED on {m} -> {info_s}")
+            working_search.append(m)
+            if len(working_search) >= 2:
+                break
+        else:
+            log(f"  Google Search Grounding skipped {m}: {info_s}")
+            _DEAD_SEARCH_MODELS.add(m)
+
+    if working_search:
         SEARCH_GROUNDING_SUPPORTED = True
-        log(f"Preflight Test 2 (Google Search Grounding): PASSED -> {res_search}")
+        ACTIVE_SEARCH_MODELS = working_search
+        log(f"Preflight complete! Plain={ACTIVE_PLAIN_MODELS}, Search={ACTIVE_SEARCH_MODELS}")
     else:
         SEARCH_GROUNDING_SUPPORTED = False
-        log("Preflight Test 2 (Google Search Grounding): NOT SUPPORTED on this key/tier — switching to live DuckDuckGo web-search + Gemini extraction fallback!")
+        ACTIVE_SEARCH_MODELS = working_plain
+        log("Preflight note: Google Search Grounding unavailable on this key — using Jina SPA Reader + Bing RSS + Gemini extraction!")
     return True
 
 
@@ -2168,10 +2354,9 @@ def call_gemini(
         for attempt in range(max_retries):
             _pace_gemini()
             try:
-                r = requests.post(endpoint, json=body, timeout=50)
+                r = requests.post(endpoint, json=body, timeout=55)
                 if r.status_code == 429:
                     wait = (2 ** attempt) * 4.0 + random.uniform(0.5, 2.0)
-                    # Check if Google specified retryDelay
                     m_delay = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', r.text)
                     if m_delay:
                         wait = min(35.0, float(m_delay.group(1)) + 1.0)
@@ -2185,7 +2370,6 @@ def call_gemini(
                     if _GEMINI_STATS["logged_errors"] < 25:
                         _GEMINI_STATS["logged_errors"] += 1
                         log(f"Gemini HTTP {r.status_code} on {model} (search={use_search}): {err_snippet}")
-                    # Permanently skip model for this mode if not found or tool unsupported
                     if r.status_code == 404 or "not found" in err_snippet.lower() or "not supported" in err_snippet.lower() or "google_search" in err_snippet.lower():
                         dead_set.add(model)
                     break
@@ -2214,6 +2398,16 @@ def call_gemini(
                     if parsed is not None:
                         _GEMINI_STATS["ok"] += 1
                         return True, parsed
+                    # If search grounding returned grounded prose instead of JSON, convert prose -> JSON cleanly!
+                    if use_search and len(txt) >= 15:
+                        conv_prompt = (
+                            "Convert the following factual search summary into the exact requested JSON structure "
+                            "(preserve all dates and null values faithfully, do NOT invent new dates):\n---\n"
+                            f"{txt[:4500]}\n---"
+                        )
+                        ok_c, parsed_c = call_gemini(conv_prompt, use_search=False, expect_json=True, max_retries=2)
+                        if ok_c and parsed_c is not None:
+                            return True, parsed_c
                     if _GEMINI_STATS["logged_errors"] < 25:
                         _GEMINI_STATS["logged_errors"] += 1
                         log(f"Gemini non-JSON response on {model}: {txt[:180].replace(chr(10), ' ')}")
@@ -2231,31 +2425,13 @@ def call_gemini(
 
 
 # =============================================================================
-# AI DEADLINE VERIFICATION (DIRECT SITE + SEARCH GROUNDING / DDG FALLBACK)
+# AI DEADLINE VERIFICATION (DIRECT SITE + JINA SPA + SEARCH GROUNDING / BING RSS)
 # =============================================================================
 def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
     http_status, site_text = crawl_organizer_site(url)
 
-    if http_status in (404, 410):
-        return {
-            "ok": True,
-            "status": "closed",
-            "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
-            "result_date": None,
-            "method": f"http_{http_status}",
-            "quote": f"URL returned HTTP {http_status}",
-        }
-
-    # Step 1: Analyze crawled website text with Gemini
-    has_useful_text = (
-        http_status == 200
-        and len(site_text) >= 240
-        and "enable javascript" not in site_text.lower()
-        and "just a moment..." not in site_text.lower()
-        and "checking your browser" not in site_text.lower()
-    )
-
-    if has_useful_text:
+    # Step 1: Analyze crawled website text (direct HTML or Jina SPA render) with Gemini
+    if site_text and len(site_text) >= 200:
         prompt_html = f"""You are a strict fact-checker verifying official application deadlines.
 Today's date is {TODAY_ISO}.
 Opportunity: "{title}"
@@ -2308,7 +2484,7 @@ Return ONLY valid JSON with these exact keys:
                     "quote": quote,
                 }
 
-    # Step 2: Live web search (Gemini Google Search Grounding OR DuckDuckGo snippets + Gemini)
+    # Step 2: Live web search (Gemini Google Search Grounding OR Bing RSS + top result crawl + Gemini)
     domain = urllib.parse.urlsplit(url).netloc.lower().lstrip("www.")
     if SEARCH_GROUNDING_SUPPORTED:
         prompt_search = f"""Today's exact date is {TODAY_ISO}.
@@ -2331,21 +2507,41 @@ Return ONLY raw JSON (no markdown, no explanation):
   "quote": "brief factual note with source"
 }}"""
         ok_s, res_s = call_gemini(prompt_search, use_search=True, expect_json=True)
+        search_method = "google_search"
     else:
-        ddg_q = f"{title} {domain} registration deadline {TODAY.year} {TODAY.year + 1}"
-        snippets = web_search_snippets(ddg_q)
-        if not snippets:
+        search_q = f"{title} {domain} application registration deadline {TODAY.year} {TODAY.year + 1}"
+        snippets, top_urls = web_search_snippets(search_q)
+        extra_page_txt = ""
+        for cand_u in top_urls[:1]:
+            if domain and domain in cand_u.lower() and normalize_url(cand_u) != normalize_url(url):
+                st_c, html_c, fin_c = fetch_url_html(cand_u, timeout=9)
+                if st_c == 200 and html_c:
+                    txt_c, _ = extract_clean_text_and_sublinks(html_c, fin_c or cand_u)
+                    if txt_c:
+                        extra_page_txt = f"\n[FOUND OFFICIAL SUBPAGE: {cand_u}]\n{txt_c[:4500]}"
+        if not snippets and not extra_page_txt:
+            if http_status in (404, 410):
+                return {
+                    "ok": True,
+                    "status": "closed",
+                    "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
+                    "result_date": None,
+                    "method": f"http_{http_status}",
+                    "quote": f"URL returned HTTP {http_status}",
+                }
             return {"ok": True, "status": "unknown", "deadline": None, "result_date": None, "method": "no_snippets", "quote": ""}
-        prompt_ddg = f"""Today's exact date is {TODAY_ISO}.
+        prompt_web = f"""Today's exact date is {TODAY_ISO}.
 Opportunity: "{title}" (Organizer: {organizer}, URL: {url})
-Live web search snippets:
+Live web search snippets & found official page:
 ---
 {snippets}
+{extra_page_txt}
 ---
 Extract the REAL official registration/application deadline (NOT the event/tournament date). Never invent dates.
 Return ONLY valid JSON:
 {{"status": "open" | "closed" | "unknown", "deadline": "YYYY-MM-DD" or null, "result_date": "YYYY-MM-DD" or null, "quote": "short quote"}}"""
-        ok_s, res_s = call_gemini(prompt_ddg, use_search=False, expect_json=True)
+        ok_s, res_s = call_gemini(prompt_web, use_search=False, expect_json=True)
+        search_method = "bing_rss_search"
 
     if ok_s and isinstance(res_s, dict):
         st = str(res_s.get("status") or "").lower().strip()
@@ -2358,7 +2554,7 @@ Return ONLY valid JSON:
                 "status": "open",
                 "deadline": dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": "google_search" if SEARCH_GROUNDING_SUPPORTED else "ddg_search",
+                "method": search_method,
                 "quote": quote,
             }
         if st == "closed":
@@ -2368,7 +2564,7 @@ Return ONLY valid JSON:
                 "status": "closed",
                 "deadline": past_dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": "google_search" if SEARCH_GROUNDING_SUPPORTED else "ddg_search",
+                "method": search_method,
                 "quote": quote,
             }
         if st == "unknown":
@@ -2377,7 +2573,7 @@ Return ONLY valid JSON:
                 "status": "unknown",
                 "deadline": None,
                 "result_date": rd if is_valid_iso_date(rd) else None,
-                "method": "search_unknown",
+                "method": f"{search_method}_unknown",
                 "quote": quote,
             }
 
@@ -2402,7 +2598,7 @@ def discover_real_opportunities(
     extra_context = ""
     use_search_flag = SEARCH_GROUNDING_SUPPORTED
     if not use_search_flag:
-        snips = web_search_snippets(f"{subj_en} {kind_ru} {region_en} high school student competition deadline {TODAY.year + 1}", max_results=8)
+        snips, _ = web_search_snippets(f"{subj_en} {kind_ru} {region_en} high school student competition deadline {TODAY.year + 1}", max_results=8)
         if snips:
             extra_context = f"\nLive web search results to ground your answer:\n---\n{snips}\n---\n"
 
@@ -2513,6 +2709,8 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
 
     if not entry or not entry.get("verified_at"):
         return True, 90
+    if entry.get("method") in ("no_snippets", "http_404", "failed"):
+        return True, 95
 
     try:
         last_dt = datetime.date.fromisoformat(str(entry["verified_at"])[:10])
