@@ -28,9 +28,9 @@
       "status": "unknown",
       "deadline": null,
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "html_plus_web",
-      "quote": ""
+      "quote": "Информационный портал Всероссийской олимпиады школьников"
     },
     "ioinformatics.org": {
       "status": "unknown",
@@ -52,9 +52,9 @@
       "status": "unknown",
       "deadline": null,
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "web_search",
-      "quote": ""
+      "quote": "Inter"
     },
     "rosmolbiz.ru": {
       "status": "unknown",
@@ -68,9 +68,9 @@
       "status": "unknown",
       "deadline": null,
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "html_plus_web",
-      "quote": ""
+      "quote": "The IBO brings together the most gifted biology talents around the world."
     },
     "step-into-the-future.ru": {
       "status": "unknown",
@@ -441,12 +441,12 @@
       "quote": "Start 2027 met een online winterprogramma"
     },
     "research-and-innovation.ec.europa.eu/funding/funding-opportunities/eucys_en": {
-      "status": "closed",
-      "deadline": "2026-12-12",
-      "result_date": "2026-09-22",
-      "verified_at": "2026-12-13",
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
       "method": "html_plus_web",
-      "quote": "The 37th edition of the EU Contest for Young Scientists (EUCYS) will take place from 22 to 27 September 2026"
+      "quote": "EUCYS Pas"
     },
     "climatescience.org/olympiad": {
       "status": "closed",
@@ -772,7 +772,7 @@
       "status": "unknown",
       "deadline": null,
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "html_plus_web",
       "quote": "Entry deadlines range from December to January and vary by region."
     },
@@ -836,9 +836,9 @@
       "status": "unknown",
       "deadline": null,
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "html_plus_web",
-      "quote": "Sign up to support the 2027 Regeneron ISEF in Los Angeles, California, in May 2027"
+      "quote": "Regeneron ISEF European Affiliated Fairs"
     },
     "psychologytoday.com": {
       "status": "unknown",
@@ -1636,9 +1636,9 @@
       "status": "unknown",
       "deadline": null,
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "html_plus_web",
-      "quote": "Artists ages 15–18, or grades 10–12, are encouraged to apply to our national competition in the discipline of their choice."
+      "quote": ""
     },
     "nytimes.com/column/learning-student-opinion": {
       "status": "unknown",
@@ -1908,7 +1908,7 @@
       "status": "open",
       "deadline": "2027-02-01",
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "direct_html",
       "quote": "Enter the 2027 NLSC Pin and T-shirt Design Challenge — open to all dues-paying student members. Deadline: Feb. 1, 2027."
     },
@@ -1972,9 +1972,9 @@
       "status": "unknown",
       "deadline": null,
       "result_date": null,
-      "verified_at": "2026-12-13",
+      "verified_at": "2026-12-14",
       "method": "html_plus_web",
-      "quote": ""
+      "quote": "TSA offers 37 middle school competitions. ... TSA offers 42 high school competitions."
     },
     "codeday.org": {
       "status": "unknown",
@@ -1999,7 +1999,2311 @@
       "verified_at": "2026-12-13",
       "method": "web_search",
       "quote": "No registration or application deadline information provided in the evidence."
+    },
+    "it-cube.edu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "International Youth Digital Creativity Festival 'Your Format'"
+    },
+    "goethe.de": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Forbidden"
+    },
+    "egmo.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Details of all EGMOs may also be downloaded in CSV format"
+    },
+    "ut.ee": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Tule lahtiste uste päevale 26. veebruaril 2027"
+    },
+    "yptdc.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Young Playwrights' Theater (YPT) New Play Festival"
+    },
+    "sggamesguild.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Singapore Games Guild Student Showcase"
+    },
+    "euroclassica.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "2026 ANNUAL CONFERENCE, TBILISI – VANI, AUGUST 19-22, 2026"
+    },
+    "icpc.global": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "ICPC 2026 World Finals: Dubai Chamber of Digital Economy"
+    },
+    "apssa.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Copyright © 2025 APSSA - All Rights Reserved."
+    },
+    "cam.ac.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "zeronights.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "ZeroNights 2026 · 2026-09-30 · Saint Petersburg, Russia."
+    },
+    "eucys.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Target URL returned error 403: Forbidden"
+    },
+    "geoolympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Express Interest"
+    },
+    "smu.edu.sg": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "© 2026 Singapore Management University."
+    },
+    "education.theiet.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "© 2026 The Institution of Engineering and Technology."
+    },
+    "atlanticcouncil.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Atlantic Council - Shaping the global future together"
+    },
+    "japan-architect.co.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "新建築データ｜新建築GPTs (β版) 終了のお知らせ 終了日：2026年12月11日（金）"
+    },
+    "ethglobal.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Blockchain - Wikipedia"
+    },
+    "en.snu.ac.kr": {
+      "status": "open",
+      "deadline": "2027-01-31",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "[Institute of East Asian Studies] Call for Participants: 2027 SNU East Asian Classics Academy Dec. 04, 2026(Fri) - Jan. 31, 2027(Sun)"
+    },
+    "climatetech.asia": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Copyright © 1999-2026 GoDaddy, LLC. All rights reserved."
+    },
+    "ccf.org.cn": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "千行百业一双手：触觉操作数据如何撑起具身智能与AI4S | TF技术前线190期报名"
+    },
+    "mathkangaroo.org": {
+      "status": "open",
+      "deadline": "2026-12-31",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Regular registration is open through December 31, 2026!"
+    },
+    "kyotographie.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "KODOMOGRAPHIE THE FAMILY OF MAN 2027年4月16日(金) — 4月27日(火)"
+    },
+    "science.edu.sg": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Sci-sational Christmas Mission * 12 - 25 Dec 2026"
+    },
+    "hse.ru/olympiads/proba": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Подготовьтесь заранее к поступлению в 2027 году"
+    },
+    "daryn.kz": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Күнтізбелік жұмыс жоспары"
+    },
+    "schubert.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Explore the 2026-2027 Season!"
+    },
+    "isa-sociology.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Deadline: 15 January 2027"
+    },
+    "vserosolymp.edsoo.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "jsa-net.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "ukbiologycompetitions.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Register for the 2025 competitions now."
+    },
+    "aseanchess.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "icrc.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "International Humanitarian Law Moot (Asia-Pacific)"
+    },
+    "u-tokyo.ac.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Tokyo International Law Moot"
+    },
+    "sesc.nsu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "All-Siberian Open Olympiad for Schoolchildren"
+    },
+    "hkasme.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Hong Kong Chemistry Olympiad"
+    },
+    "nationalyoutharts.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline or event information provided in the evidence."
+    },
+    "igu-online.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Global Geography Challenge"
+    },
+    "educacionyfp.gob.es": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "History and Culture Olympiad Spain"
+    },
+    "technocup.online": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "TechnoCup Olympiad"
+    },
+    "farflung.game": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Farflung is a free daily geography game. Each expedition gives you five quiz prompts"
+    },
+    "certamenciceronianum.it": {
+      "status": "open",
+      "deadline": "2027-04-12",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "È POSSIBILE ISCRIVERSI DALLE ORE 9:00 DEL 01 NOVEMBRE 2026 ALLE ORE 12 DEL 12 APRILE 2027."
+    },
+    "rimun.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Every year more than 600 students coming from different high schools around the world gather together"
+    },
+    "eurotech-hack.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Data is a collection of facts, numbers, words, observations or other useful information."
+    },
+    "pet.cam.ac.uk/essay-prize": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Dates and Deadlines for Current Applicants"
+    },
+    "robotbattle.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The story of International is the story of national and global change."
+    },
+    "olymp.hse.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "No specific registration deadline for the Astronomy track is mentioned in the provided evidence."
+    },
+    "beebreeders.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Web server is down Error code 521"
+    },
+    "gis-asia.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "apbo.info": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "cyberport.hk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "bjp.org.cn": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "iva.velux.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "coe.int": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "tech.gov.sg": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "ieo-official.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "asianstudies.org": {
+      "status": "open",
+      "deadline": "2027-02-01",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Apply by February 1 for a Diversity & Equity Committee Dissertation Research Grant"
+    },
+    "unileoben.ac.at": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "hackerrank.com/contests": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "apho.phys.ntu.edu.tw": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "olymp.msu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Отборочный этап Октябрь - декабрь 2026"
+    },
+    "hkba.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "eunicglobal.eu": {
+      "status": "closed",
+      "deadline": "2026-10-30",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The annual EUNIC Cluster Fund Call for Proposals closed on 30 October 2026"
+    },
+    "egeo.geoolympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "projecteuler.net": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "To access this website, please wait while we complete a security check."
+    },
+    "aerosociety.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Search the latest roles and connect with employers through the RAeS Jobs Board."
+    },
+    "idebate.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Karl Lagerfeld (10 September 1933 – 19 February 2019) was a German fashion designer"
+    },
+    "olymp.mipt.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Microsoft - Official Home Page"
+    },
+    "asia.acm.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Asia was the birthplace of most of the world's mainstream religions"
+    },
+    "olymp.mephi.ru": {
+      "status": "open",
+      "deadline": "2027-01-10",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Для участия необходимо собрать и зарегистрировать команду до 10 января 2027 года"
+    },
+    "cityu.edu.hk/slw/ADR_Moot": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The Sixth International ADR Moot will take place at CityU."
+    },
+    "caths.cam.ac.uk/study-with-us/undergraduate/essay-prizes": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Applicant webinars 2026"
+    },
+    "efpsa.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Young Psychologists Research Competition"
+    },
+    "kas.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Korean Astronomy Olympiad (KAO)"
+    },
+    "innopolis.university": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Innopolis Open Olympiad in Artificial Intelligence"
+    },
+    "a-star.edu.sg/bii": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Singapore Bioinformatics Institute Student Internship Program"
+    },
+    "mooncampchallenge.org": {
+      "status": "open",
+      "deadline": "2027-07-27",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Open for submissions from 18 September 2026 to 27 July 2027"
+    },
+    "mlh.io": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Major League Hacking (MLH) Events"
+    },
+    "ritsumei.ac.jp/fkc/eng/jssf": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Japan Super Science Fair (JSSF)"
+    },
+    "tum.de": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "TUM Robotics Competition"
+    },
+    "psfilmfest.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Our 38th Annual Palm Springs International Film Festival scheduled Jan 7 -18, 2027"
+    },
+    "awards.architizer.com": {
+      "status": "open",
+      "deadline": "2027-01-22",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Final Entry Deadline January 22, 2027"
+    },
+    "atcoder.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "UNIQUE VISION Programming Contest 2026 (ChristmasAtCoder Beginner Contest 489)"
+    },
+    "learning.quantum.ibm.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Start learning and applying quantum computing with Qiskit through our library of 10+ courses"
+    },
+    "hongkongchess.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Hong Kong SAR Junior Chess Championships 2027 – Entries Open"
+    },
+    "ieo-olympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "pku.edu.cn": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Published Time: Mon, 14 Dec 2026 03:02:24 GMT"
+    },
+    "europeanheritage.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "europeanheritage.org is for sale"
+    },
+    "js-olympiad.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The provided text contains only general information about Japan and does not mention registration deadlines."
+    },
+    "virtuosos.hu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The evidence snippets for Virtuosos V4+ only contain FedEx tracking error pages and no relevant registration details."
+    },
+    "ipssingapore.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The main page for the Institute of Physics Singapore lists past events and details from 2025 and 2026 without an upcoming deadline."
+    },
+    "schooltheatre.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The page for schooltheatre.org shows a CAPTCHA screen and snippets do not provide information on the International Thespian Excellence Awards deadline."
+    },
+    "historyolympiad.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Registration Opens for 2027 International History Olympiad & Pre and Post Tours and Day Trips! Published On: November 25th, 2026"
+    },
+    "hse.ru/ma/biotech": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Подготовьтесь заранее к поступлению в 2027 году - Изучить"
+    },
+    "eyp.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Usually, each National Committee has its own approach to becoming a member, but most include attending EYP events."
+    },
+    "iacea.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The search snippets for International Air Cadet Exchange do not contain any registration or application deadline information."
+    },
+    "menuhincompetition.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The world’s leading international competition for young violinists"
+    },
+    "model-eu.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Explore 3D Models"
+    },
+    "ipho-new.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The 56th International Physics Olympiad will be held in Bucaramanga, Colombia from 4 July to 12 July."
+    },
+    "seccon.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "2027/2/20(SAT.)-21(SUN.) SECCON 15 電脳会議"
+    },
+    "ukmt.org.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Entries are now OPEN for the 2026-2027 UKMT Competitions!"
+    },
+    "robofinist.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Календарь соревнований на 2027 год"
+    },
+    "orld-it-planet.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Идёт регистрация"
+    },
+    "kess.or.kr": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Korea.net is the official multilin"
+    },
+    "olymp.kurchatov.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Igor Vasilyevich Kurchatov was a Soviet nuclear physicist..."
+    },
+    "ec.europa.eu/translatores": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Language selection | European Commission"
+    },
+    "ebi.ac.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "EMBL-EBI home EMBL's European Bioinformatics Institute"
+    },
+    "orldquant.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "WorldQuant Announces Completion of Inaugural Global Alphathon Competition"
+    },
+    "newn.cam.ac.uk/admissions/undergraduates/essay-prizes": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The iconic women’s college at Cambridge University | Newnham"
+    },
+    "sesc.nsu.ru/siberian-olymp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Заочная школа СУНЦ НГУ бесплатно с 1 декабря"
+    },
+    "apbionet.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The 10th International Symposium on Bioinformatics (InSyB2026) will be held physically and virtually via Zoom on Oct 14, 2026."
+    },
+    "samsung.com/sec/solvefortomorrow": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Samsung US | Mobile | TV | Home Electronics | Home Appliances | Samsung US"
+    },
+    "pps.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Early registration opens on Dec 13, 2026."
+    },
+    "tufs.ac.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "2027年度受講者募集中（英語・中国語・スペイン語・ロシア語）"
+    },
+    "quantum.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Please update your contact information and register any new product or service contract below."
+    },
+    "canneslions.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Join the creative marketing communications industry at Cannes Lions. 21–25 June 2027, Cannes, France"
+    },
+    "sammat.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "ladante.it": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "koreaherald.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "itch.io/jams": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "singaporechess.org.sg": {
+      "status": "open",
+      "deadline": "2027-01-08",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Ultra Young (Q1 2027) 08/01/2027 11:00 pm"
+    },
+    "egoi.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The European Girls’ Olympiad in Informatics (EGOI) is an international competition..."
+    },
+    "youngvic.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "robocon.net": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "jaeurope.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "res.org.uk/events/young-economist-of-the-year.html": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "kyoto-u.ac.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "bpho.org.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The Computational Challenge Project was announced in March with a closing date in mid-August."
+    },
+    "it-park.uz": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "No registration or deadline information is present in the evidence."
+    },
+    "jrobotweek.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No deadline information provided in the snippets."
+    },
+    "fintechweek.hk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Pre-Register Now, November 1-5, 2027"
+    },
+    "yaa.europeanfilmawards.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Target URL returned error 404: Not Found"
+    },
+    "europechess.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "SuperJS check, no contest or deadline text found."
+    },
+    "zv.susu.ru": {
+      "status": "open",
+      "deadline": "2026-12-20",
+      "result_date": "2027-01-13",
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "сообщаем вам о продлении срока участия в интернет-туре МИО \"ЗВЕЗДА\" до 20 декабря 2026года."
+    },
+    "europeandesign.org": {
+      "status": "open",
+      "deadline": "2027-02-13",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Countdown to Submissions Deadline 13/Feb/2027"
+    },
+    "adc.org.hk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No relevant text or deadline information found."
+    },
+    "oldvictheatre.com/stagexchange": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "cybersecuritychallenge.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "soi.comp.nus.edu.sg": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "hkcert.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "photoawards.com": {
+      "status": "open",
+      "deadline": "2027-01-31",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Early Bird Deadline: January 31, 2027 (10% discount)"
+    },
+    "hku.hk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "tsinghua.edu.cn": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "fide.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "keoa.or.kr": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "philosophy.hku.hk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "sms.math.nus.edu.sg": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "geol.msu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "ysc.ie": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "jmi-contest.jp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "acsa-arch.org/competitions/2026-cote-top-ten-for-students": {
+      "status": "open",
+      "deadline": "2027-04-07",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Register Students by April 7, 2027"
+    },
+    "acsa-arch.org/competitions": {
+      "status": "open",
+      "deadline": "2027-04-07",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "2027 Steel Competition Registration Deadline: April 7, 2027"
+    },
+    "archdaily.com/submit-architecture": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "ArchDaily, Broadcasting Architecture Worldwide: Architecture news, competitions and projects updated every hour"
+    },
+    "youngarchitectscompetitions.com": {
+      "status": "open",
+      "deadline": "2027-02-17",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Deadline Feb 17, 2027"
+    },
+    "aiany.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Competitions and Grants"
+    },
+    "evolo.us/category/competition": {
+      "status": "open",
+      "deadline": "2027-02-23",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Participants must register by February 23, 2027."
+    },
+    "aiachicago.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "AIA is the leading professional organization for architects & design professionals."
+    },
+    "architizer.com/awards": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Architizer One Competition"
+    },
+    "aiacalifornia.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "AIA California - AIA California"
+    },
+    "autodesk.com/education/competitions": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Join a global competition for vocational skills in a range of disciplines."
+    },
+    "nasa.gov/stem/techrise": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "NASA explores the unknown in air and space, innovates for the benefit of humanity"
+    },
+    "vexrobotics.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "In the VEX IQ Competition teams of students are tasked with designing and building a robot"
+    },
+    "nationalgeographic.com/photography": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Explore iconic images, behind-the-scenes stories, and our Pictures of the Year"
+    },
+    "photographylife.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "PL provides various digital photography news, reviews, articles, tips, tutorials and guides"
+    },
+    "nikonians.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Nikonians is the Nikon community with expert forums, articles, galleries, news, contests and more."
+    },
+    "nffty.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-04-01",
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "NFFTY’s 20th edition will take place April 1 - 4, 2027 in Seattle, WA"
+    },
+    "nyfa.edu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "View application deadlines here (for Fall 2026) and here (for Spring 2027)."
+    },
+    "animationblock.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration or application deadline information provided in the evidence."
+    },
+    "filmfestivals.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration or application deadline information provided in the evidence."
+    },
+    "augustwilsonhouse.org/awmc": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Step up now and join the August Wilson House family, so we can get your names on bricks"
+    },
+    "youngplaywrights.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Target URL returned error 403: Forbidden"
+    },
+    "schooltheatre.org/thespys": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Checking the site connection security"
+    },
+    "jimmyawards.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": "2027-06-21",
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "2027 Jimmy Awards Returning live on June 21"
+    },
+    "kennedy-center.org/education/kcactf": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in evidence."
+    },
+    "nystea.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Student Conference, 2027 Conference Links, Student Playwriting Competition"
+    },
+    "orldstrides.com/itinerary/american-high-school-theatre-festival": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Make the world your classroom. Learning is the journey of a lifetime."
+    },
+    "cliburn.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "ascapfoundation.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "mtna.org": {
+      "status": "open",
+      "deadline": "2027-01-04",
+      "result_date": "2027-01-15",
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Registration deadline for MTNA-Stecher and Horowitz Two Piano Competition is January 4, 3:00 pm."
+    },
+    "jazz.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "bmifoundation.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "trumpetguild.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": ""
+    },
+    "guitarfoundation.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "nats.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Mark Your Calendar: Upcoming NATS Deadlines"
+    },
+    "fischoff.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Congratulations to the 2026 Fischoff Competition winners!"
+    },
+    "harpsociety.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "2027 AHS Harp Ensemble Festival - Registration Open!"
+    },
+    "balticway.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The Baltic states or the Baltic countries is a geopolitical term encompassing Estonia, Latvia, and Lithuania."
+    },
+    "memo-olympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The meaning of MIDDLE is equally distant from the extremes : medial, central."
+    },
+    "ijmo.info": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The meaning of INTERNATIONAL is of, relating to, or affecting two or more nations."
+    },
+    "olimpus.org.pl": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Olimpus Mathematics Olympiad"
+    },
+    "olympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "phoo.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "egpho.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "iptnet.info": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "balticphysics.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration or deadline information provided in the evidence."
+    },
+    "qworld.net": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "QWorld Annual Meeting 2026"
+    },
+    "bpo.physic.ut.ee": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Baltic states or the Baltic countries is a geopolitical term encompassing Estonia, Latvia, and Lithuania."
+    },
+    "home.cern": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "CERN invites the public to its 2027 Open Days... on 25 and 26 September 2027"
+    },
+    "opho.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The Foundling’s Adolescent Mentoring Program operates in The Bronx and serves young people ages 12-21"
+    },
+    "egpho.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "FFM Agent Broker Registration and Termination Status Page"
+    },
+    "astrotournament.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline or event information provided in the evidence."
+    },
+    "olymp.kiae.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline or event information provided in the evidence."
+    },
+    "bioturnir.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "В этом разделе сайта представлена вся официальная информация от оргкомитетов Всероссийского ТЮБ и его региональных этапов."
+    },
+    "eoes.science": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The EOES (European Olympiad of Experimental Science) is an annually recurring science olympiad"
+    },
+    "ukbiologycompetitions.org/biology-challenge.html": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Register for the 2025 competitions now."
+    },
+    "bio-olymp.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "bio-start.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline information provided in the evidence."
+    },
+    "genetics-olympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Genetics is the study of genes, genetic variation, and heredity in organisms."
+    },
+    "biogen-olympiad.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Biogen is a leading biotechnology company that pioneers innovative science to deliver new medicines"
+    },
+    "eb-olympiad.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Genetics is the study of genes, genetic variation, and heredity in organisms."
+    },
+    "bioinf.stepik.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Bioinformatics Contest"
+    },
+    "biohackathon-europe.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "April: Project proposal deadline"
+    },
+    "scs-europe.iscbsc.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "ISCB Student Council Symposium"
+    },
+    "dreamchallenges.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "DREAM Challenges"
+    },
+    "sib.swiss": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "SIB Bioinformatics Awards"
+    },
+    "bna.org.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Upcoming Events 28 January 2027 Rethinking Autism?"
+    },
+    "fens.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Early registrations, abstract submissions, and travel grants for the FRM2027 are now open."
+    },
+    "eurostem.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "We're under construction.Please check back for an update soon."
+    },
+    "eurocogsci.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "neurohack.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "sjf.ch": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "brainresearchuk.org.uk": {
+      "status": "open",
+      "deadline": "2027-03-02",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The submission deadline is midday on Tuesday 02 March 2027"
+    },
+    "neuroscience-olympiad.de": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "sins.it": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "No registration deadline is explicitly provided in the evidence for the Italian Neuroscience Olympiad."
+    },
+    "neurosciences.asso.fr": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "No registration deadline is explicitly provided in the evidence for the French Neuroscience Olympiad."
+    },
+    "nordicneuroscience.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline is explicitly provided in the evidence for the Nordic Neuroscience Competition."
+    },
+    "mendeleev.chemoffice.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "International Mendeleev Chemistry Olympiad"
+    },
+    "oees.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "The meaning of EUROPEAN is of, relating to,"
+    },
+    "ibio.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "International Biology Internet Olympiad"
+    },
+    "igem.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "International Genetically Engineered Machine (iGEM) Competition"
+    },
+    "elixir-europe.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "European BioHackathon Series"
+    },
+    "eubio.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "European Olympiad in Biology"
+    },
+    "icho-official.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "The International Chemistry Olympiad has no central organization and no official website."
+    },
+    "lomonosov.msu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Регистрация"
+    },
+    "sesc.nsu.ru/olymp-siberian": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Заочная школа СУНЦ НГУ бесплатно с 1 декабря"
+    },
+    "org.mephi.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Rosatom State Nuclear Energy Corporation"
+    },
+    "edu.gov.by": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Министерство образования Республики Беларусь"
+    },
+    "rsc.org/prizes-and-funding/competitions/uk-chemistry-olympiad": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "United Kingdom - Wikipedia"
+    },
+    "ipho-online.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Inter"
+    },
+    "theearthprize.org": {
+      "status": "open",
+      "deadline": "2027-01-10",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Registration for The Earth Prize 2027 is open until 10th of January 2027."
+    },
+    "basf.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Inter"
+    },
+    "rsc.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "ipho-unofficial.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Bucaramanga 4.7 - 12.7"
+    },
+    "mendeleev.chemsoc.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "oees.science": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "eucys2026.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "rsc.org/competitions/uk-chemistry-olympiad": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "United Kingdom - Wikipedia"
+    },
+    "rsb.org.uk/get-involved/exams/bbo": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "euseas.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "ox.ac.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "ejso.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "sciturnament.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "biology.olympiad.ch": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": ""
+    },
+    "biologieolympiade.de": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "efbiotechnology.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Registration now open: European Workshop: Biobased Materials, Kraków, 1–5 February 2027"
+    },
+    "imperial.ac.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Imperial STEMathon 2026 registration form"
+    },
+    "oebv.at": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Ab dem Schuljahr 2027/28 gilt der der neue Lehrplan für Mathematik in der Sekundarstufe II."
+    },
+    "ecolympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Copyright © 1999-2026 GoDaddy, LLC. All rights reserved."
+    },
+    "ukbioitation.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "British Gas is the largest UK energy and home services company."
+    },
+    "geniusolympiad.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Applications will open in December 2026."
+    },
+    "ecofriendsuk.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Eco is built on a rich ecological simulation."
+    },
+    "ecomindofficial.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "THE 10 BEST Restaurants in Plano (Updated December 2026)"
+    },
+    "ec.europa.eu/info/research-and-innovation/funding/funding-opportunities/prizes/eucys_en": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Language selection | European Commission"
+    },
+    "beso.org.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline information is present in the evidence snippets."
+    },
+    "fens-ecology.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline information is present in the evidence snippets."
+    },
+    "cleantechchallenge.eu": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline information is present in the evidence snippets."
+    },
+    "greenstem.co.uk": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "No registration deadline information is present in the evidence snippets."
+    },
+    "ieso-info.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Best Online Pokies in Australia 2026 - Play For Real Money"
+    },
+    "hse.ru/olymp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Подготовьтесь заранее к поступлению в 2027 году"
+    },
+    "mosolymp.ru/geography": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Основной набор в резерв сборной проходит в сентябре, но присоединиться к занятиям можно и в течение учебного года"
+    },
+    "olymp.gazprom.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
+    },
+    "egu.eu": {
+      "status": "open",
+      "deadline": "2027-02-05",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Submit your application by 5 February 2027."
+    },
+    "beso.uk.net": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "British Airways | Book Flights, Holidays, City Breaks"
+    },
+    "mgu.rcokoit.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Geosphere - Definition, Characteristics, Examples"
+    },
+    "olympiad.spbu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "YouTube"
+    },
+    "olympiad.lti-nic.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Commercial Trucks, Buses, Engines & Parts | International"
+    },
+    "pvg.mk.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "На сайте открылась регистрация на отборочный этап олимпиады 2026-2027 учебного года."
+    },
+    "kpfu.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Казанский (Приволжский) федеральный университет - официальный сайт"
+    },
+    "rosgeo.com": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Lowe's is an equal opportunity employer and administers all personnel practices without regard to race"
+    },
+    "egeo.e-geol.org": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Europe is a continent located entirely in the Northern Hemisphere"
+    },
+    "pvg.vosh.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Conquer Online is a popular FREE to Play PvP Martial Arts MMORPG"
+    },
+    "olymp.hse.ru/mosh": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Олимпиады и конкурсы Высшей школы экономики"
+    },
+    "spbu.ru": {
+      "status": "open",
+      "deadline": "2027-02-10",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Регистрация и отборочный этап — до 10 февраля 2027 года"
+    },
+    "sesc.nsu.ru/siberian_olymp": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "html_plus_web",
+      "quote": "Заочная школа СУНЦ НГУ бесплатно с 1 декабря"
+    },
+    "online.spmi.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "250,000 spare parts for agricultural machinery"
+    },
+    "olymp-cet.mipt.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": "Harbor Freight is America's go-to store for low prices"
+    },
+    "mos.olimpiada.ru": {
+      "status": "open",
+      "deadline": "2026-12-20",
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "direct_html",
+      "quote": "Отборочный этап пройдет с 15 по 20 декабря, регистрация доступна до конца этапа"
+    },
+    "eurasiaportal.ru": {
+      "status": "unknown",
+      "deadline": null,
+      "result_date": null,
+      "verified_at": "2026-12-14",
+      "method": "web_search",
+      "quote": ""
     }
   },
-  "cursor": 126
+  "cursor": 150
 }
