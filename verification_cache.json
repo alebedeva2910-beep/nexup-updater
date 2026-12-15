@@ -4303,7 +4303,447 @@
       "verified_at": "2026-12-14",
       "method": "web_search",
       "quote": ""
+    },
+    "edu.google.com/resources/programs/google-science-fair": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "unity.com/learn/student-challenge": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "youth.europa.eu/eye_en": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "unn.ru/site/education/olimpiady-dlya-shkolnikov": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "nus.edu.sg/linguistics": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "universiteitleiden.nl/en/airlawmoot": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "codingcompetitions.withgoogle.com": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "lse.ac.uk/study/summer-school": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "bbc.co.uk/programmes/articles/2y4824y8g8g8g8g8g8g8g8g/young-writers-award": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "youth.europa.eu/charlemagneprize_en": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "ksef.or.kr": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "topcoder.com": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "universiteitleiden.nl/en/telders": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "opensource.google/projects/code-in": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "ebs.edu/en/competitions": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "architecture.com/education": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "edu.rsc.org/ukcho": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "sesc.nsu.ru/all-siberian": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "codingcompetitions.withgoogle.com/hashcode": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "techeurope.org/app-challenge": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "youth.europa.eu/youthdialogue_en": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "eupa.org/competitions": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "perm.hse.ru/sibiriada": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "trin.cam.ac.uk/undergraduate/essay-prizes/philosophy": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "robinson.cam.ac.uk/prospective-students/essay-prizes": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "sketchfab.com/blogs/category/challenges": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "nationalstemchallenge.com": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "maa.org/math-competitions": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "universiteitleiden.nl/en/law/institute-of-public-law/institute-of-air-and-space-law/moot-court": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "mephi.ru/entrant/events/olimpiads/rosatom": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "youth.europa.eu/contests_en": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "samsung.com/design": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "irisproject.org.uk/competitions": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "murdoch.edu.au/imlam": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "education.siggraph.org/conferences/spacetime": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "royalcwsociety.org/the-qcec": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "nationalyouththeatre.com": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "canneslions.com/initiatives/young-lions": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "trendmicro.com/en_us/about/ctf.html": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "education.theiet.org/first-lego-league": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "universiteitleiden.nl/en/law/telders": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "unn.ru/site/education/olimpiady": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "physics.ox.ac.uk/olympiad": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "christs.cam.ac.uk/english-essay-prize": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "sel.cam.ac.uk/admissions/undergraduate-admissions/essay-prizes": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "cai.cam.ac.uk/prospectivestudents/essay-prizes": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "academy.yandex.ru/cup": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "foster.uw.edu/centers/buerk-center/gsec": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "hkro.org": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "royalcwsociety.org/the-queens-commonwealth-essay-competition": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "gp.csj.jp/jcho": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "mephi.ru/school/rosatom": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "berlinale.de/en/festival/sections/generation/about-generation.html": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "arwick.ac.uk/research/data-science/warwick-data/dssg": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "neuroscience.se": {
+      "status": "closed",
+      "deadline": "2026-12-14",
+      "result_date": null,
+      "verified_at": "2026-12-15",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
     }
   },
-  "cursor": 150
+  "cursor": 169
 }
