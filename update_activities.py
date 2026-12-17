@@ -3,18 +3,15 @@
 NexUp Automated Opportunity Verifier & Catalog Updater (update_activities.py)
 =============================================================================
 1. Reads all existing activities from Supabase (paginated, no 1,000-row cap).
-2. Crawls each organizer's official website + relevant /dates /apply /сроки subpages.
-3. Uses Gemini AI (with automatic Google Search Grounding fallback for JS/SPA/blocked sites)
+2. Crawls each organizer's official website + up to 4 /dates /apply /сроки subpages.
+3. Uses Gemini AI (X-goog-api-key header + Google Search Grounding fallback)
    to extract the REAL current-season deadline from the organizer's site.
    - NEVER invents or guesses fake dates.
-   - Marks finished seasons (e.g. NASA Space Apps "MISSION COMPLETE") as closed with their
-     real past deadline so NexUp hides them from active Search automatically.
-   - Only sets deadline=None ("Уточнить у организатора") when neither the organizer site
-     nor Google Search Grounding has any published date.
-4. Persists verified state in verification_cache.json + Supabase via UPSERT
-   (existing verified deadlines are NEVER wiped on updates).
-5. Maintains 3,000+ active verified cards by discovering & live-verifying real
-   opportunities across all 66 subjects, Russia/CIS, USA, Europe, and Asia.
+   - Marks dead, 404, parked, and finished-season sites as closed.
+   - Only adds newly discovered cards that have a verified future deadline.
+4. Persists verified state in verification_cache.json + Supabase via UPSERT.
+5. Counts only dated active cards toward TARGET_ACTIVE_COUNT so the catalog
+   actively fills up with real upcoming deadlines (prioritizing 30–90 days).
 """
 
 import concurrent.futures
@@ -28,9 +25,9 @@ import sys
 import time
 import urllib.parse
 import warnings
+from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from html.parser import HTMLParser
 import requests
 
 try:
@@ -52,17 +49,17 @@ SUPABASE_SERVICE_KEY = (
 ).strip()
 
 TARGET_ACTIVE_COUNT = int(os.environ.get("TARGET_ACTIVE_COUNT", "3000"))
-MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "120"))
-MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "180"))
+MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "350"))
+MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "240"))
 RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "7"))
 SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
-CONCURRENCY = int(os.environ.get("CONCURRENCY", "6"))
+CONCURRENCY = int(os.environ.get("CONCURRENCY", "10"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
 GEMINI_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite",
 ]
 
@@ -97,6 +94,14 @@ DATE_SNIPPET_RE = re.compile(
 
 BLOCKED_RE = re.compile(
     r"(движение\s+первых|рддм|юнарми|молодая\s+гвардия|nsfw|porn|casino|казино|ставки)",
+    re.IGNORECASE,
+)
+
+DEAD_OR_PARKED_RE = re.compile(
+    r"(domain\s+(name\s+)?is\s+for\s+sale|is\s+for\s+sale|godaddy,\s*llc|"
+    r"page\s+not\s+found|404\s+not\s+found|error\s+code\s+52[0-9]|"
+    r"online\s+pokies|real\s+money\s+casino|under\s+construction|"
+    r"website\s+expired|buy\s+this\s+domain)",
     re.IGNORECASE,
 )
 
@@ -223,6 +228,10 @@ def log(msg: str) -> None:
     print(f"[{ts}] {msg}", flush=True)
 
 
+def strip_www(netloc: str) -> str:
+    return re.sub(r"^www\.", "", (netloc or "").lower())
+
+
 def normalize_url(url: str) -> str:
     u = (url or "").strip()
     if not u:
@@ -231,7 +240,7 @@ def normalize_url(url: str) -> str:
         u = "https://" + u
     try:
         p = urllib.parse.urlsplit(u)
-        host = p.netloc.lower().lstrip("www.")
+        host = strip_www(p.netloc)
         path = p.path.rstrip("/")
         return f"{host}{path}"
     except Exception:
@@ -297,7 +306,6 @@ class SupabaseClient:
 
     def discover_schema(self) -> Set[str]:
         """Auto-detect exact columns of `activities` so upserts NEVER fail on unknown columns."""
-        # Method 1: PostgREST OpenAPI specification
         try:
             r = self.session.get(f"{self.url}/rest/v1/", timeout=15)
             if r.ok:
@@ -314,7 +322,6 @@ class SupabaseClient:
         except Exception as exc:
             log(f"OpenAPI schema check note: {exc}")
 
-        # Method 2: Sample row inspection
         try:
             r = self.session.get(f"{self.url}/rest/v1/activities?select=*&limit=1", timeout=15)
             if r.ok:
@@ -341,7 +348,7 @@ class SupabaseClient:
                 headers=headers,
                 timeout=25,
             )
-            if r.status_code == 416:  # Range not satisfiable (past end)
+            if r.status_code == 416:
                 break
             if not r.ok:
                 raise RuntimeError(f"Supabase GET activities failed ({r.status_code}): {r.text[:300]}")
@@ -393,7 +400,6 @@ class SupabaseClient:
                 if not known_cols or k in known_cols:
                     out[k] = v
 
-        # Handle deadline & resultDate nullability safely
         for d_col in ("deadline", "resultDate", "result_date"):
             if d_col in out:
                 val = out[d_col]
@@ -422,7 +428,6 @@ class SupabaseClient:
                 continue
 
             err_txt = r.text.lower()
-            # If deadline column is TEXT NOT NULL, retry with "" for unknown deadlines
             if "null value in column" in err_txt and "deadline" in err_txt:
                 payload2 = [self.adapt_record_to_schema(r, allow_null_deadline=False) for r in chunk]
                 r2 = self.session.post(
@@ -435,7 +440,6 @@ class SupabaseClient:
                     saved += len(chunk)
                     continue
 
-            # Fallback: upsert one-by-one so 1 problematic record never blocks the rest
             log(f"Batch upsert warning ({r.status_code}): {r.text[:220]} — retrying individually.")
             for rec in chunk:
                 single = self.adapt_record_to_schema(rec, allow_null_deadline=True)
@@ -453,7 +457,7 @@ class SupabaseClient:
 
 
 # =============================================================================
-# LIVE ORGANIZER WEBSITE CRAWLER (MAIN PAGE + DEADLINE SUBPAGES)
+# LIVE ORGANIZER WEBSITE CRAWLER (MAIN PAGE + UP TO 4 DEADLINE SUBPAGES)
 # =============================================================================
 def fetch_url_html(url: str, timeout: int = 12) -> Tuple[int, str, str]:
     """Fetch HTML cleanly; gracefully retries without SSL verify for legacy .ru cert chains."""
@@ -523,7 +527,7 @@ class _StdlibTextAndLinks(HTMLParser):
 def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List[str]]:
     if not html:
         return "", []
-    base_host = urllib.parse.urlsplit(base_url).netloc.lower().lstrip("www.")
+    base_host = strip_www(urllib.parse.urlsplit(base_url).netloc)
     raw_links: List[Tuple[str, str]] = []
 
     if BeautifulSoup is not None:
@@ -551,7 +555,7 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
         parsed = urllib.parse.urlsplit(abs_url)
         if parsed.scheme not in ("http", "https"):
             continue
-        if parsed.netloc.lower().lstrip("www.") != base_host:
+        if strip_www(parsed.netloc) != base_host:
             continue
         if re.search(r"\.(pdf|jpg|jpeg|png|gif|zip|docx?|xlsx?|mp4)$", parsed.path, re.IGNORECASE):
             continue
@@ -565,16 +569,14 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
             scored_links.append((score, abs_url))
 
     scored_links.sort(key=lambda x: x[0], reverse=True)
-    top_sublinks = [u for _, u in scored_links[:2]]
+    top_sublinks = [u for _, u in scored_links[:4]]
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines()]
     lines = [ln for ln in lines if len(ln) >= 3]
 
-    # Prioritize title/hero lines + lines mentioning dates/deadlines
     hero = lines[:25]
     date_lines = []
     for i, ln in enumerate(lines[25:], start=25):
         if DATE_SNIPPET_RE.search(ln):
-            # Include 1 line of surrounding context
             if i > 0 and lines[i - 1] not in date_lines[-3:]:
                 date_lines.append(lines[i - 1])
             date_lines.append(ln)
@@ -586,7 +588,7 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
 
 
 def crawl_organizer_site(url: str) -> Tuple[int, str]:
-    """Fetch organizer main page + up to 2 deadline/schedule subpages."""
+    """Fetch organizer main page + up to 4 deadline/schedule subpages."""
     status, html, final_url = fetch_url_html(url)
     if status == 404 or status == 410:
         return status, ""
@@ -601,27 +603,25 @@ def crawl_organizer_site(url: str) -> Tuple[int, str]:
         if st_sub == 200 and html_sub:
             sub_text, _ = extract_clean_text_and_sublinks(html_sub, fin_sub or sub)
             if sub_text:
-                parts.append(f"\n[SUBPAGE: {fin_sub or sub}]\n{sub_text[:4500]}")
+                parts.append(f"\n[SUBPAGE: {fin_sub or sub}]\n{sub_text[:3500]}")
 
-    combined = "\n".join(parts)[:13500]
+    combined = "\n".join(parts)[:16000]
     return status, combined
 
 
 # =============================================================================
-# GEMINI API CLIENT (MODEL FALLBACK + OPTIONAL GOOGLE SEARCH GROUNDING)
+# GEMINI API CLIENT (X-goog-api-key + MODEL FALLBACK + SEARCH GROUNDING)
 # =============================================================================
 def extract_json_block(text: str) -> Any:
     if not text:
         return None
     cleaned = text.strip()
-    # Strip markdown code fences if present
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned)
     try:
         return json.loads(cleaned)
     except Exception:
         pass
-    # Try finding first {...} or [...]
     for open_ch, close_ch in (("{", "}"), ("[", "]")):
         start = cleaned.find(open_ch)
         end = cleaned.rfind(close_ch)
@@ -651,22 +651,28 @@ def call_gemini(
     elif expect_json:
         body["generationConfig"]["responseMimeType"] = "application/json"
 
+    headers_gem = {
+        "Content-Type": "application/json",
+        "X-goog-api-key": GEMINI_API_KEY,
+    }
+
     for model in GEMINI_MODELS:
         endpoint = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={GEMINI_API_KEY}"
+            f"{model}:generateContent"
         )
         for attempt in range(max_retries):
             try:
-                r = requests.post(endpoint, json=body, timeout=45)
+                r = requests.post(endpoint, headers=headers_gem, json=body, timeout=45)
                 if r.status_code == 429:
                     wait = (2 ** attempt) * 2.5 + random.uniform(0.4, 1.4)
                     time.sleep(wait)
                     continue
                 if r.status_code == 404:
-                    break  # Try next model
+                    break
                 if not r.ok:
                     if attempt == max_retries - 1:
+                        log(f"Gemini {model} HTTP {r.status_code}: {r.text[:160]}")
                         break
                     time.sleep(1.5)
                     continue
@@ -712,7 +718,16 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
             "quote": f"URL returned HTTP {http_status}",
         }
 
-    # Step 1: Analyze crawled website text with Gemini
+    if site_text and DEAD_OR_PARKED_RE.search(site_text[:4000]):
+        return {
+            "ok": True,
+            "status": "closed",
+            "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
+            "result_date": None,
+            "method": "dead_or_parked",
+            "quote": "Dead, soft-404, or parked domain",
+        }
+
     has_useful_text = (
         http_status == 200
         and len(site_text) >= 280
@@ -737,7 +752,7 @@ TASK:
 1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).
 2. NEVER confuse the competition/tournament/event date (e.g. "February 13, 2027 at MIT") with the registration deadline! If the text only shows the event/tournament date and does NOT state when registration closes, return status="need_search".
 3. NEVER invent, guess, or estimate a date that is not explicitly supported by the text. Only fill result_date if the website explicitly announces when results will be published (otherwise null).
-4. If the website explicitly says the current season already ended / registration is closed / "Mission Complete" and does NOT give an exact future registration deadline for the next season, return status="closed" and put the past deadline date (YYYY-MM-DD) if visible (or null if only "ended/closed" is shown).
+4. If the website explicitly says the current season already ended / registration is closed / "Mission Complete" / domain is for sale / page not found and does NOT give an exact future registration deadline for the next season, return status="closed" and put the past deadline date (YYYY-MM-DD) if visible (or null if only "ended/closed" is shown).
 5. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
 6. If the text does NOT clearly contain the registration deadline (e.g. truncated, dynamic JS calendar, or on another subpage), return status="need_search".
 
@@ -774,8 +789,7 @@ Return ONLY valid JSON with these exact keys:
                     "quote": quote,
                 }
 
-    # Step 2: Gemini with LIVE Google Search Grounding (handles SPAs like spaceappschallenge.org, Cloudflare, subpages)
-    domain = urllib.parse.urlsplit(url).netloc.lower().lstrip("www.")
+    domain = strip_www(urllib.parse.urlsplit(url).netloc)
     prompt_search = f"""Today's exact date is {TODAY_ISO}.
 Use Google Search to check the OFFICIAL website ({domain} / {url}) for the REAL registration/application deadline of:
 "{title}" (Organizer: {organizer}).
@@ -784,7 +798,7 @@ STRICT RULES:
 - Rely ONLY on official organizer announcements or authoritative olympiad portals (like olimpiada.ru for Russian olympiads).
 - Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date as the registration deadline!
 - NEVER guess or fabricate a deadline or result_date! Leave result_date as null unless officially published.
-- If the current season has ALREADY ENDED (for example "Mission Complete", registration closed, competition already took place in {TODAY.year}) and the next season's exact registration deadline has NOT been officially published yet, return status="closed" and the past deadline date (YYYY-MM-DD) if known.
+- If the current season has ALREADY ENDED (registration closed, competition already took place, site dead/404) and the next season's exact registration deadline has NOT been officially published yet, return status="closed" and the past deadline date (YYYY-MM-DD) if known.
 - If registration is currently OPEN or upcoming with an officially published deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
 - ONLY if no concrete registration deadline is officially announced anywhere for the current/next season (e.g. rolling admission or TBA), return status="unknown" and deadline=null.
 
@@ -834,7 +848,7 @@ Return ONLY raw JSON (no markdown, no explanation):
 
 
 # =============================================================================
-# AI REAL OPPORTUNITY DISCOVERY (TO MAINTAIN 3,000+ VERIFIED ACTIVE CARDS)
+# AI REAL OPPORTUNITY DISCOVERY (ONLY WITH REAL UPCOMING DEADLINES)
 # =============================================================================
 def discover_real_opportunities(
     subj_ru: str,
@@ -848,16 +862,17 @@ def discover_real_opportunities(
     existing_keys: Set[str],
     count: int = 15,
 ) -> List[Dict[str, Any]]:
+    horizon_iso = (TODAY + datetime.timedelta(days=90)).isoformat()
     prompt = f"""Today's exact date is {TODAY_ISO}.
-Use Google Search to find {count} REAL, currently open or upcoming student opportunities (ages 13–22) matching:
+Use Google Search to find {count} REAL, currently open student opportunities (ages 13–22) matching:
 - Subject: {subj_ru} ({subj_en})
 - Region: {region_ru} ({region_en})
 - Type: {kind_ru} ({ev_type})
 
 CRITICAL REQUIREMENTS:
-1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant with its REAL official website URL (https://...). No invented URLs, no generic homepages if a specific program page exists.
+1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant with its REAL official program page URL (https://...). Do NOT use generic university homepages.
 2. Only include entry-level / open-registration opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").
-3. For each item, check its REAL official registration deadline >= {TODAY_ISO} (format YYYY-MM-DD). If genuinely TBA/rolling, put null (NEVER invent a fake date!).
+3. ONLY include opportunities that have an OFFICIALLY PUBLISHED exact registration deadline between {TODAY_ISO} and {horizon_iso} (prioritize deadlines within the next 30–45 days!). Format YYYY-MM-DD. Do NOT include items with TBA/unknown/null deadlines and NEVER invent a fake date.
 4. Provide clean Russian (`title`, `summaryRu`, `whyRu`, `thinkRu`, `prizeRu`, `costRu`, `organizer`) AND English (`titleEn`, `summaryEn`, `whyEn`, `thinkEn`, `prizeEn`, `costEn`) fields.
 5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real `country` and `city` in Russian.
 
@@ -882,16 +897,14 @@ deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, priz
         if CLOSED_STAGE_RE.search(f"{title} {raw.get('titleEn', '')}"):
             continue
 
+        dl = raw.get("deadline")
+        if not dl or not is_valid_iso_date(str(dl)) or str(dl) < TODAY_ISO:
+            continue  # Skip items without a real upcoming deadline!
+
         norm_key = make_stable_id(url, title)
         if norm_key in existing_keys:
             continue
         existing_keys.add(norm_key)
-
-        dl = raw.get("deadline")
-        if dl and not is_valid_iso_date(str(dl)):
-            dl = None
-        if dl and str(dl) < TODAY_ISO:
-            continue  # Skip already expired discoveries
 
         rd = raw.get("resultDate")
         if rd and not is_valid_iso_date(str(rd)):
@@ -921,9 +934,9 @@ deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, priz
             "costRu": str(raw.get("costRu") or ("Платно" if paid else "Бесплатно")).strip(),
             "costEn": str(raw.get("costEn") or ("Paid" if paid else "Free")).strip(),
             "organizer": str(raw.get("organizer") or "Официальный организатор").strip(),
-            "deadline": dl,
+            "deadline": str(dl),
             "resultDate": rd,
-            "deadlineStatus": "open" if dl else "unknown",
+            "deadlineStatus": "open",
             "verifiedAt": TODAY_ISO,
             "summaryRu": str(raw.get("summaryRu") or "").strip(),
             "summaryEn": str(raw.get("summaryEn") or "").strip(),
@@ -954,7 +967,6 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
     entry = url_cache.get(u_key)
     dl = str(row.get("deadline") or "").strip()
 
-    # Never verified yet -> highest priority
     if not entry or not entry.get("verified_at"):
         return True, 90
 
@@ -964,30 +976,28 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
     except Exception:
         return True, 85
 
-    # Unknown deadline -> recheck every 4 days in case organizer published dates
     if not dl or entry.get("status") == "unknown":
         return (age_days >= 4), 75
 
-    # Upcoming soon (< 14 days) -> recheck every SOON_RECHECK_DAYS
     if is_valid_iso_date(dl):
         days_left = (datetime.date.fromisoformat(dl) - TODAY).days
         if 0 <= days_left <= 14:
             return (age_days >= SOON_RECHECK_DAYS), 80
         if days_left < 0:
-            # Already expired — recheck once every 30 days in case next season opened!
             return (age_days >= 30), 20
 
     return (age_days >= RECHECK_DAYS), 50
 
 
 def count_active(rows: List[Dict[str, Any]]) -> int:
+    """Count ONLY active rows that have a verified upcoming deadline."""
     c = 0
     for r in rows:
         st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
-        if st in ("closed", "expired"):
+        if st in ("closed", "expired", "unknown"):
             continue
         dl = str(r.get("deadline") or "").strip()
-        if dl and is_valid_iso_date(dl) and dl < TODAY_ISO:
+        if not dl or not is_valid_iso_date(dl) or dl < TODAY_ISO:
             continue
         c += 1
     return c
@@ -1007,16 +1017,14 @@ def main() -> int:
     cache = load_cache()
     url_cache: Dict[str, Any] = cache.setdefault("urls", {})
 
-    # 1. Load all existing rows from Supabase (NEVER wipes existing verified data!)
     existing_rows = sb.fetch_all_activities()
-    log(f"Loaded {len(existing_rows)} existing rows from Supabase ({count_active(existing_rows)} active).")
+    log(f"Loaded {len(existing_rows)} existing rows from Supabase ({count_active(existing_rows)} active with exact deadline).")
 
     existing_by_id: Dict[str, Dict[str, Any]] = {str(r["id"]): r for r in existing_rows if r.get("id")}
     existing_keys: Set[str] = set(existing_by_id.keys())
     for r in existing_rows:
         existing_keys.add(make_stable_id(r.get("url", ""), r.get("title", "")))
 
-    # 2. Ensure flagship seeds exist in Supabase (so NASA, Harvard, MIT, HSE, MSU, Sirius are always live-verified!)
     seeds_to_add = [s for s in FLAGSHIP_SEEDS if s["id"] not in existing_by_id]
     if seeds_to_add:
         log(f"Adding {len(seeds_to_add)} flagship seed programs for live deadline verification...")
@@ -1024,7 +1032,6 @@ def main() -> int:
             existing_by_id[s["id"]] = dict(s)
             existing_rows.append(dict(s))
 
-    # 3. Group rows needing verification by unique URL (URL-level deduplication!)
     url_to_rows: Dict[str, List[Dict[str, Any]]] = {}
     url_priority: Dict[str, int] = {}
     for row in existing_rows:
@@ -1041,7 +1048,6 @@ def main() -> int:
     batch_urls = urls_ranked[:MAX_VERIFY_PER_RUN]
     log(f"Unique URLs needing live verification: {len(urls_ranked)} (checking {len(batch_urls)} this run).")
 
-    # 4. Concurrent live verification of organizer websites + Gemini Search Grounding
     updated_rows: List[Dict[str, Any]] = []
     stats = {"open": 0, "closed": 0, "unknown": 0, "transient_error": 0}
 
@@ -1059,7 +1065,7 @@ def main() -> int:
             for u_key, res in pool.map(_worker, batch_urls):
                 if not res.get("ok"):
                     stats["transient_error"] += 1
-                    continue  # Keep existing verified deadline untouched on transient failure!
+                    continue
 
                 st = res["status"]
                 stats[st] = stats.get(st, 0) + 1
@@ -1086,10 +1092,9 @@ def main() -> int:
         n_saved = sb.upsert_activities(updated_rows)
         log(f"Upserted {n_saved} verified rows to Supabase. Breakdown: {stats}")
 
-    # 5. Replenish / grow catalog toward TARGET_ACTIVE_COUNT (3,000+) with live-verified discoveries
     current_active = count_active(list(existing_by_id.values()))
     deficit = max(0, TARGET_ACTIVE_COUNT - current_active)
-    log(f"Active verified cards in Supabase: {current_active} / {TARGET_ACTIVE_COUNT} (deficit: {deficit}).")
+    log(f"Active dated cards in Supabase: {current_active} / {TARGET_ACTIVE_COUNT} (deficit: {deficit}).")
 
     if deficit > 0 and MAX_DISCOVER_PER_RUN > 0:
         to_discover = min(deficit, MAX_DISCOVER_PER_RUN)
@@ -1097,7 +1102,7 @@ def main() -> int:
         cursor = int(cache.get("cursor") or 0)
         combos = len(SUBJECTS_66) * len(DISCOVERY_REGIONS) * len(DISCOVERY_TYPES)
         attempts = 0
-        max_calls = max(4, (to_discover // 12) + 3)
+        max_calls = max(6, (to_discover // 10) + 4)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
             idx = (cursor + attempts) % combos
@@ -1108,13 +1113,12 @@ def main() -> int:
             reg_ru, reg_en, lvl = DISCOVERY_REGIONS[r_idx]
             kind_ru, ev_type = DISCOVERY_TYPES[t_idx]
 
-            log(f"Discovering real open opportunities: {subj_ru} | {reg_ru} | {kind_ru} ...")
+            log(f"Discovering dated opportunities: {subj_ru} | {reg_ru} | {kind_ru} ...")
             batch = discover_real_opportunities(
                 subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type, existing_keys, count=15
             )
             attempts += 1
 
-            # Independently verify each discovered URL before saving!
             verified_batch: List[Dict[str, Any]] = []
             if batch:
                 def _verify_new(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1136,12 +1140,12 @@ def main() -> int:
                             }
                     if not v.get("ok"):
                         return None
-                    if v.get("status") == "closed":
-                        return None  # Never add already closed events!
-                    item["deadline"] = v.get("deadline")
+                    if v.get("status") != "open" or not v.get("deadline"):
+                        return None  # Only save new cards with a verified future deadline!
+                    item["deadline"] = v["deadline"]
                     if v.get("result_date"):
                         item["resultDate"] = v["result_date"]
-                    item["deadlineStatus"] = v["status"]
+                    item["deadlineStatus"] = "open"
                     item["verifiedAt"] = TODAY_ISO
                     return item
 
@@ -1149,17 +1153,18 @@ def main() -> int:
                     for v_item in pool.map(_verify_new, batch):
                         if v_item:
                             verified_batch.append(v_item)
+                            existing_by_id[str(v_item["id"])] = v_item
 
             if verified_batch:
                 n_ins = sb.upsert_activities(verified_batch)
                 discovered_all.extend(verified_batch)
-                log(f"  Verified & saved {n_ins} new opportunities (total added this run: {len(discovered_all)}).")
+                log(f"  Verified & saved {n_ins} new dated opportunities (total added this run: {len(discovered_all)}).")
 
         cache["cursor"] = (cursor + attempts) % combos
 
     save_cache(cache)
     final_active = count_active(list(existing_by_id.values()))
-    log(f"=== Sync complete! Total verified active catalog: ~{final_active}+ ===")
+    log(f"=== Sync complete! Total verified active dated catalog: {final_active} ===")
     return 0
 
 
