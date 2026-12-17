@@ -943,6 +943,518 @@
       "verified_at": "2026-12-15",
       "method": "http_404",
       "quote": "URL returned HTTP 404"
+    },
+    "step-into-the-future.ru": {
+      "status": "open",
+      "deadline": "2027-01-13",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Срок окончания регистрации — 13 января 2027 года"
+    },
+    "olymp.hse.ru/projects": {
+      "status": "open",
+      "deadline": "2027-01-14",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Регистрация\n(1 окт 2026 — 14 янв 2027)"
+    },
+    "konkurs.sochisirius.ru": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "precollege.sps.columbia.edu/highschool/online-summer": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "joh.cam.ac.uk/essay-competitions": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "sciencespo.fr/summer/en/pre-college-programme": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "uva.nl/en/education/summer-programmes/summer-programmes.html": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "research-and-innovation.ec.europa.eu/funding/funding-opportunities/eucys_en": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "On 27 September in Kiel, Germany, the 37th edition of EUCYS closed with the announcement of its winners."
+    },
+    "summer.harvard.edu/high-school-programs": {
+      "status": "open",
+      "deadline": "2027-02-10",
+      "result_date": "2027-03-10",
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Regular application and financial aid deadline* Complete your application by this date to receive a decision soon after course registration begins. ... Wednesday, February 10, 2027"
+    },
+    "u-tokyo.ac.jp/en/prospective-students/index.html": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "worldaffairs.org/academic-worldquest": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "hse.ru/olympiads/proba": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "pet.cam.ac.uk/essay-prize": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "beebreeders.com": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "dead_or_parked",
+      "quote": "Dead, soft-404, or parked domain"
+    },
+    "olymp.hse.ru/mosh": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "nationalspanishexam.org": {
+      "status": "open",
+      "deadline": "2027-02-21",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "LATE Registration: February 2 – 21, 2027"
+    },
+    "cityu.edu.hk/slw/ADR_Moot": {
+      "status": "closed",
+      "deadline": "2016-03-25",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Friday, 25 March Submission deadline for Registration Form"
+    },
+    "caths.cam.ac.uk/study-with-us/undergraduate/essay-prizes": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "youngarts.org": {
+      "status": "closed",
+      "deadline": "2026-10-06",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "The 2027 national arts competition application opens on Tuesday, July 21, 2026 and closes on Tuesday, October 6, 2026 at 8 PM ET/5 PM PT."
+    },
+    "ritsumei.ac.jp/fkc/eng/jssf": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "hse.ru/ma/biotech": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "frenchteachers.org": {
+      "status": "open",
+      "deadline": "2027-04-08",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Secondary Contest registration deadline date - April 8, 2027"
+    },
+    "congressionalappchallenge.us": {
+      "status": "closed",
+      "deadline": "2026-10-26",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Registration for the 2026 Congressional App Challenge is now closed."
+    },
+    "hse.ru/olymp": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "robofinist.ru": {
+      "status": "closed",
+      "deadline": "2026-12-15",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Заявки принимаются до 15 декабря включительно"
+    },
+    "world-it-planet.org": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Международная олимпиада «IT⁠-⁠Планета 2026» ... Завершено"
+    },
+    "archdaily.com/submit-architecture": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "ec.europa.eu/translatores": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "newn.cam.ac.uk/admissions/undergraduates/essay-prizes": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "sesc.nsu.ru/siberian-olymp": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "samsung.com/sec/solvefortomorrow": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "poetrysociety.org.uk/education/foyle-young-poets-of-the-year-award": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "cognitivesciencesociety.org": {
+      "status": "closed",
+      "deadline": "2026-05-11",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Submission Deadline: Monday, May 11, 2026"
+    },
+    "fintechweek.hk": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Registration Closed"
+    },
+    "yaa.europeanfilmawards.eu": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "philosophy.msu.edu": {
+      "status": "closed",
+      "deadline": "2026-12-05",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "To be considered, all application materials should be received by the Department no later than December 5 of the previous year."
+    },
+    "oldvictheatre.com/stagexchange": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "geol.msu.ru": {
+      "status": "open",
+      "deadline": "2026-12-30",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Окончание отборочного этапа – в среду 30 декабря"
+    },
+    "apsy.org": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "dead_or_parked",
+      "quote": "Dead, soft-404, or parked domain"
+    },
+    "ieso-info.org": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "dead_or_parked",
+      "quote": "Dead, soft-404, or parked domain"
+    },
+    "ioai-official.org": {
+      "status": "open",
+      "deadline": "2027-05-01",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Late Registration\n2 Apr 2027 – 1 May 2027"
+    },
+    "rsc.org/prizes-and-funding/competitions/uk-chemistry-olympiad": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "nyfa.edu": {
+      "status": "open",
+      "deadline": "2027-02-15",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Fall ’27 Undergraduate, Graduate, 1-Year, and 2-Year Certificate Application Deadline ... February 15th, 2027"
+    },
+    "ilmunc.com": {
+      "status": "closed",
+      "deadline": "2026-11-30",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "LATE REGISTRATION PERIOD ENDED... no refunds will be made after November 30, 2026."
+    },
+    "olifis.it": {
+      "status": "closed",
+      "deadline": "2026-12-06",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "6 dicembre 2026 Termine iscrizione delle scuole alle gare per i Campionati di Fisica e la Gara a Squadre"
+    },
+    "ijsoweb.org": {
+      "status": "closed",
+      "deadline": "2026-08-31",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "The registration link will be open from 1st August to 31st August 2026."
+    },
+    "hkmun.org": {
+      "status": "open",
+      "deadline": "2026-12-31",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Regular Deadline: December 31th, 2026, 11:59 PM"
+    },
+    "biodesignchallenge.org": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Regular Registration Deadline: December 16, 2026 at 11:59 PM ET"
+    },
+    "competition.adesignaward.com": {
+      "status": "open",
+      "deadline": "2027-02-28",
+      "result_date": "2027-05-01",
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "A' Design Award and Competition applications are open throughout the year until February 28"
+    },
+    "eustory.eu": {
+      "status": "open",
+      "deadline": "2027-03-28",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "28 Mar 2027\nSubmission Deadline EUSTORY Switzerland\nSubmission Deadline EUSTORY Switzerland\nParticipants have to submit their entry for the 12th Swiss history competition."
+    },
+    "asla.org/StudentAwards.aspx": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "http_404",
+      "quote": "URL returned HTTP 404"
+    },
+    "munuc.org": {
+      "status": "closed",
+      "deadline": "2026-10-11",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "October 11: Registration Closes & Waitlist Opens"
+    },
+    "architectureatzero.com": {
+      "status": "closed",
+      "deadline": "2026-06-01",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "The submission deadline is June 1, 2026 at 01:00 PST."
+    },
+    "european-youth-event.europarl.europa.eu": {
+      "status": "open",
+      "deadline": "2027-01-06",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "The call closes on Wednesday 6 January 2027 at 23:59 CET."
+    },
+    "eurobot.org": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Registrations close on the 31st of December at midnight."
+    },
+    "sesc.nsu.ru/vsesib": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Сроки регистрации уже вышли, но как мне зарегистрироваться на олимпиаду? После окончания сроков регистрации зарегистрироваться на олимпиаду невозможно."
+    },
+    "ifdesign.com/en/if-design-student-award": {
+      "status": "open",
+      "deadline": "2027-02-03",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "The iF DESIGN STUDENT AWARD 2027 is open. Show us your ideas – latest by 3 February 2027!"
+    },
+    "philosophy.emory.edu": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "dead_or_parked",
+      "quote": "Dead, soft-404, or parked domain"
+    },
+    "youngscientistlab.com": {
+      "status": "closed",
+      "deadline": "2026-04-30",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Students should submit a video by April 30, 2026 at 11:59pm ET."
+    },
+    "architecturecompetitions.com": {
+      "status": "open",
+      "deadline": "2027-01-13",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Final registration deadline\n13 January 2027"
+    },
+    "hsfilmfest.com": {
+      "status": "open",
+      "deadline": "2027-07-02",
+      "result_date": "2027-07-21",
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Final Deadline:\nFriday, July 2nd, 2027 ($65.00)"
+    },
+    "exploravision.org": {
+      "status": "open",
+      "deadline": "2027-01-27",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "The coach submits a team’s project online before the deadline of 8:00 PM ET, January 27, 2027."
+    },
+    "cariboutests.com": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "As we begin the process of winding down, we kindly ask for your patience as we work to address outstanding matters thoughtfully and fairly."
+    },
+    "geniusolympiad.org": {
+      "status": "open",
+      "deadline": "2027-04-16",
+      "result_date": "2027-03-25",
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Deadline for US/EU fairs is April 16."
     }
   },
   "cursor": 264
