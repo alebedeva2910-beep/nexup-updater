@@ -1455,7 +1455,23 @@
       "verified_at": "2026-12-17",
       "method": "direct_html",
       "quote": "Deadline for US/EU fairs is April 16."
+    },
+    "aapt.org/Programs/PhysicsBowl": {
+      "status": "closed",
+      "deadline": "2026-02-25",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "Registration for the 2026 contest is closed! Registration for 2027 will open in December! Registration deadline is February 23, 2026. (DEADLINE EXTENDED to February 25th, 11:59pm EST)"
+    },
+    "artsthread.com": {
+      "status": "closed",
+      "deadline": "2026-12-16",
+      "result_date": null,
+      "verified_at": "2026-12-17",
+      "method": "direct_html",
+      "quote": "meet the global creative graduate showcase 2026 industry judge winners"
     }
   },
-  "cursor": 264
+  "cursor": 288
 }
