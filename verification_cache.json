@@ -1471,7 +1471,15 @@
       "verified_at": "2026-12-17",
       "method": "direct_html",
       "quote": "meet the global creative graduate showcase 2026 industry judge winners"
+    },
+    "hackerrank.com/contests": {
+      "status": "closed",
+      "deadline": "2026-12-17",
+      "result_date": null,
+      "verified_at": "2026-12-18",
+      "method": "direct_html",
+      "quote": "RL Gym Hackathon... Ends in 3h 7m"
     }
   },
-  "cursor": 312
+  "cursor": 336
 }
