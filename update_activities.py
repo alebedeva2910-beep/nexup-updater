@@ -46,6 +46,7 @@ warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 RUNWARE_API_KEY = os.environ.get("RUNWARE_API_KEY", "").strip()
 RUNWARE_MODEL = os.environ.get("RUNWARE_MODEL", "runware:100@1").strip()
+RUNWARE_LLM_MODEL_OVERRIDE = os.environ.get("RUNWARE_LLM_MODEL", "").strip()
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_SERVICE_KEY = (
@@ -65,7 +66,7 @@ FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "tr
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
 CONCURRENCY = int(os.environ.get("CONCURRENCY", "10"))
 LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "4"))
-COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "1"))
+COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "4"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
 # Support 1 or multiple comma-separated Google AI Studio keys in GEMINI_API_KEY
@@ -78,9 +79,20 @@ GEMINI_MODELS = [
     "gemini-flash-latest",
 ]
 
+# Fast, low-cost LLMs on Runware's OpenAI-compatible /v1/chat/completions endpoint
+RUNWARE_LLM_MODELS = (
+    [RUNWARE_LLM_MODEL_OVERRIDE] if RUNWARE_LLM_MODEL_OVERRIDE else []
+) + [
+    "deepseek:v4.1@flash",
+    "google:gemma@4-31b",
+    "deepseek:v4@flash",
+    "minimax:m3@0",
+]
+
 _LLM_LOCK = threading.Lock()
 _LLM_SEM = threading.Semaphore(LLM_CONCURRENCY)
 _MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
+_RW_LLM_COOLDOWN_UNTIL: Dict[str, float] = {}
 _KEY_COOLDOWN_UNTIL: Dict[str, float] = {}
 _KEY_RR_IDX = 0
 _LAST_LLM_TS = 0.0
@@ -544,52 +556,75 @@ class SupabaseClient:
                     out[d_col] = None if allow_null_deadline else ""
         return out
 
+    def check_existing_cover(self, filename: str) -> Optional[str]:
+        """Fast HEAD check to reuse an already-uploaded cover in Supabase Storage without re-generating."""
+        if not self.storage_ready or not filename:
+            return None
+        pub_url = f"{self.url}/storage/v1/object/public/{COVERS_BUCKET}/{filename}"
+        try:
+            r = requests.head(pub_url, timeout=8)
+            if r.ok:
+                return pub_url
+        except Exception:
+            pass
+        return None
+
+    def _reset_session(self) -> None:
+        try:
+            self.session.close()
+        except Exception:
+            pass
+        self.session = requests.Session()
+        self.session.headers.update({
+            "apikey": self.key,
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": "application/json",
+        })
+
+    def _post_with_retry(self, url: str, headers: Dict[str, str], payload: Any, timeout: int = 45) -> Optional[requests.Response]:
+        for attempt in range(3):
+            try:
+                return self.session.post(url, headers=headers, json=payload, timeout=timeout)
+            except requests.RequestException as exc:
+                log(f"Supabase POST connection error (attempt {attempt + 1}/3): {exc} -> resetting connection...")
+                self._reset_session()
+                time.sleep(1.5 * (attempt + 1))
+        return None
+
     def upsert_activities(self, records: List[Dict[str, Any]]) -> int:
         if not records:
             return 0
         saved = 0
-        chunk_size = 50
+        chunk_size = 20
         headers = {"Prefer": "resolution=merge-duplicates,return=minimal"}
+        endpoint = f"{self.url}/rest/v1/activities?on_conflict=id"
 
         for i in range(0, len(records), chunk_size):
             chunk = records[i : i + chunk_size]
             payload = [self.adapt_record_to_schema(r, allow_null_deadline=True) for r in chunk]
-            r = self.session.post(
-                f"{self.url}/rest/v1/activities?on_conflict=id",
-                headers=headers,
-                json=payload,
-                timeout=30,
-            )
-            if r.ok:
+            r = self._post_with_retry(endpoint, headers, payload, timeout=45)
+            if r is not None and r.ok:
                 saved += len(chunk)
                 continue
 
-            err_txt = r.text.lower()
+            err_txt = (r.text if r is not None else "").lower()
             if "null value in column" in err_txt and "deadline" in err_txt:
                 payload2 = [self.adapt_record_to_schema(r, allow_null_deadline=False) for r in chunk]
-                r2 = self.session.post(
-                    f"{self.url}/rest/v1/activities?on_conflict=id",
-                    headers=headers,
-                    json=payload2,
-                    timeout=30,
-                )
-                if r2.ok:
+                r2 = self._post_with_retry(endpoint, headers, payload2, timeout=45)
+                if r2 is not None and r2.ok:
                     saved += len(chunk)
                     continue
 
-            log(f"Batch upsert warning ({r.status_code}): {r.text[:220]} — retrying individually.")
+            status_info = f"{r.status_code}: {r.text[:200]}" if r is not None else "connection timeout"
+            log(f"Batch upsert warning ({status_info}) — retrying individually.")
             for rec in chunk:
                 single = self.adapt_record_to_schema(rec, allow_null_deadline=True)
-                rs = self.session.post(
-                    f"{self.url}/rest/v1/activities?on_conflict=id",
-                    headers=headers,
-                    json=[single],
-                    timeout=20,
-                )
-                if rs.ok:
+                rs = self._post_with_retry(endpoint, headers, [single], timeout=30)
+                if rs is not None and rs.ok:
                     saved += 1
                 else:
-                    log(f"  Skipped record {rec.get('id')}: {rs.status_code} {rs.text[:160]}")
+                    s_err = f"{rs.status_code} {rs.text[:140]}" if rs is not None else "connection failed"
+                    log(f"  Skipped record {rec.get('id')}: {s_err}")
         return saved
 
 
@@ -924,6 +959,13 @@ def ensure_cover_for_row(
 
     if not sb.storage_ready:
         return None
+
+    # Step 0: Reuse already-uploaded file in Supabase Storage (saves money if a previous run crashed before DB upsert!)
+    if not FORCE_REGEN_COVERS:
+        existing_remote = sb.check_existing_cover(safe_storage_filename(act_id))
+        if existing_remote:
+            cover_cache[act_id] = existing_remote
+            return existing_remote
 
     # Step 1: Try real photo from organizer's website (strictly deduplicated!)
     candidate_og = og_hint_url
@@ -1282,6 +1324,109 @@ def call_gemini(
     return False, None
 
 
+def call_runware_llm(
+    prompt: str,
+    expect_json: bool = True,
+    max_retries: int = 2,
+) -> Tuple[bool, Any]:
+    """Call Runware's OpenAI-compatible LLM endpoint (/v1/chat/completions) for fast HTML deadline parsing."""
+    global _RUNWARE_OUT_OF_CREDITS
+    if not RUNWARE_API_KEY or _RUNWARE_OUT_OF_CREDITS:
+        return False, None
+
+    now = time.time()
+    with _LLM_LOCK:
+        ready = [m for m in RUNWARE_LLM_MODELS if now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
+    if not ready:
+        return False, None
+
+    endpoint = "https://api.runware.ai/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {RUNWARE_API_KEY}",
+        "Content-Type": "application/json",
+    }
+
+    for model in ready:
+        body: Dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1,
+            "max_tokens": 512,
+        }
+        for attempt in range(max_retries):
+            try:
+                r = requests.post(endpoint, headers=headers, json=body, timeout=40)
+            except Exception:
+                time.sleep(1.0)
+                continue
+
+            if r.status_code == 400 and ("insufficient" in r.text.lower() or "balance" in r.text.lower()):
+                _RUNWARE_OUT_OF_CREDITS = True
+                log("Runware LLM: insufficient balance -> falling back to Gemini.")
+                return False, None
+
+            if r.status_code in (400, 404):
+                with _LLM_LOCK:
+                    _RW_LLM_COOLDOWN_UNTIL[model] = time.time() + 3600.0
+                log(f"Runware LLM {model} HTTP {r.status_code} -> trying next Runware model")
+                break
+
+            if r.status_code in (429, 503):
+                with _LLM_LOCK:
+                    _RW_LLM_COOLDOWN_UNTIL[model] = time.time() + 30.0
+                log(f"Runware LLM {model} HTTP {r.status_code} -> switching model for 30s")
+                break
+
+            if not r.ok:
+                if attempt == max_retries - 1:
+                    log(f"Runware LLM {model} HTTP {r.status_code}: {r.text[:140]}")
+                    break
+                time.sleep(1.0)
+                continue
+
+            try:
+                data = r.json()
+                choices = data.get("choices") or []
+                if not choices:
+                    break
+                msg = choices[0].get("message") or {}
+                txt = str(msg.get("content") or "").strip()
+                if not txt:
+                    break
+                if expect_json:
+                    parsed = extract_json_block(txt)
+                    if parsed is not None:
+                        return True, parsed
+                else:
+                    return True, txt
+            except Exception:
+                time.sleep(0.8)
+    return False, None
+
+
+def call_llm(
+    prompt: str,
+    use_search: bool = False,
+    expect_json: bool = True,
+) -> Tuple[bool, Any, str]:
+    """
+    Unified LLM router:
+    - Direct HTML extraction (use_search=False): uses Runware LLM first (fast, no Gemini 503/429 limits),
+      with automatic fallback to Gemini.
+    - Web search grounding (use_search=True): uses Gemini with native Google Search.
+    Returns (ok, data, provider_name).
+    """
+    if not use_search and RUNWARE_API_KEY and not _RUNWARE_OUT_OF_CREDITS:
+        ok_rw, res_rw = call_runware_llm(prompt, expect_json=expect_json)
+        if ok_rw:
+            return True, res_rw, "runware"
+    if GEMINI_API_KEYS:
+        ok_gm, res_gm = call_gemini(prompt, use_search=use_search, expect_json=expect_json)
+        if ok_gm:
+            return True, res_gm, "gemini"
+    return False, None, "none"
+
+
 # =============================================================================
 # AI DEADLINE VERIFICATION (DIRECT SITE + SEARCH GROUNDING FALLBACK)
 # =============================================================================
@@ -1349,7 +1494,7 @@ Return ONLY valid JSON with these exact keys:
   "result_date": "YYYY-MM-DD" or null,
   "quote": "short exact quote from the page justifying the date/status"
 }}"""
-        ok, res = call_gemini(prompt_html, use_search=False, expect_json=True)
+        ok, res, llm_provider = call_llm(prompt_html, use_search=False, expect_json=True)
         if ok and isinstance(res, dict):
             st = str(res.get("status") or "").lower().strip()
             dl = res.get("deadline")
@@ -1362,7 +1507,7 @@ Return ONLY valid JSON with these exact keys:
                     "deadline": dl,
                     "result_date": rd if is_valid_iso_date(rd) else None,
                     "og_image": og_img,
-                    "method": "direct_html",
+                    "method": f"direct_html_{llm_provider}",
                     "quote": quote,
                 }
             if st == "closed":
@@ -1373,7 +1518,7 @@ Return ONLY valid JSON with these exact keys:
                     "deadline": past_dl,
                     "result_date": rd if is_valid_iso_date(rd) else None,
                     "og_image": og_img,
-                    "method": "direct_html",
+                    "method": f"direct_html_{llm_provider}",
                     "quote": quote,
                 }
 
@@ -1612,6 +1757,7 @@ def main() -> int:
     log(f"=== NexUp Sync & Real Photo Cover Pipeline started ({TODAY_ISO}) ===")
     log(f"Gemini keys loaded: {len(GEMINI_API_KEYS)} | Models: {GEMINI_MODELS} | LLM concurrency: {LLM_CONCURRENCY}")
     log(f"Pexels unique fallback: {'ENABLED' if PEXELS_API_KEY else 'DISABLED (optional: set PEXELS_API_KEY secret)'}")
+    log(f"Runware LLM (HTML deadline extraction): {'ENABLED (' + RUNWARE_LLM_MODELS[0] + ')' if RUNWARE_API_KEY else 'DISABLED'}")
     log(f"Runware cover generation: {'ENABLED (' + RUNWARE_MODEL + ')' if RUNWARE_API_KEY else 'DISABLED (set RUNWARE_API_KEY secret)'}")
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
@@ -1660,7 +1806,8 @@ def main() -> int:
         if not cover_batch:
             return 0
 
-        cover_updated: List[Dict[str, Any]] = []
+        pending_flush: List[Dict[str, Any]] = []
+        total_saved = 0
 
         def _cover_worker(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             rid = str(row.get("id") or "")
@@ -1678,17 +1825,24 @@ def main() -> int:
         with concurrent.futures.ThreadPoolExecutor(max_workers=COVER_CONCURRENCY) as pool:
             for res_row in pool.map(_cover_worker, cover_batch):
                 if res_row:
-                    cover_updated.append(res_row)
+                    pending_flush.append(res_row)
                     existing_by_id[str(res_row["id"])] = res_row
+                    if len(pending_flush) >= 20:
+                        n_fl = sb.upsert_activities(pending_flush)
+                        total_saved += n_fl
+                        pending_flush.clear()
+                        log(f"[{label}] Progress: saved {total_saved}/{len(cover_batch)} covers to Supabase...")
 
-        if cover_updated:
-            n_cov = sb.upsert_activities(cover_updated)
-            log(f"[{label}] Uploaded & saved {n_cov} permanent real photo covers to Supabase Storage!")
+        if pending_flush:
+            total_saved += sb.upsert_activities(pending_flush)
+            pending_flush.clear()
+
+        if total_saved:
+            log(f"[{label}] Uploaded & saved {total_saved} permanent real photo covers to Supabase Storage!")
             cache["used_og_urls"] = sorted(used_og_urls)
             cache["used_pexels_ids"] = sorted(used_pexels_ids)
             save_cache(cache)
-            return n_cov
-        return 0
+        return total_saved
 
     # -------------------------------------------------------------------------
     # STEP 0 (FAST): GENERATE REAL PHOTO COVERS IMMEDIATELY (NO WAITING FOR GEMINI!)
