@@ -23,6 +23,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 import urllib.parse
 import uuid
@@ -62,14 +63,26 @@ SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
 CONCURRENCY = int(os.environ.get("CONCURRENCY", "10"))
+LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "4"))
 COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
+# Support 1 or multiple comma-separated Google AI Studio keys in GEMINI_API_KEY
+GEMINI_API_KEYS = [k.strip() for k in re.split(r"[,;\s]+", GEMINI_API_KEY) if k.strip()]
+
+# Fastest high-volume model first to avoid 503 "high demand" bottlenecks
 GEMINI_MODELS = [
-    "gemini-flash-latest",
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite",
+    "gemini-flash-latest",
 ]
+
+_LLM_LOCK = threading.Lock()
+_LLM_SEM = threading.Semaphore(LLM_CONCURRENCY)
+_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
+_KEY_COOLDOWN_UNTIL: Dict[str, float] = {}
+_KEY_RR_IDX = 0
+_LAST_LLM_TS = 0.0
 
 TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 TODAY_ISO = TODAY.isoformat()
@@ -649,13 +662,9 @@ def build_photo_prompt(row: Dict[str, Any]) -> Tuple[str, int]:
     elif "Программа" in ev_type:
         setting_hint = "inspiring university campus summer school atmosphere, "
 
+    # Clean English context snippet from titleEn (strip years/numbers/brackets)
     clean_ctx = re.sub(r"[^A-Za-z\s\-]", " ", title_en)
-    clean_ctx = re.sub(
-        r"\b(the|and|for|of|in|on|at|to|open|annual|international|national|all|russian|olympiad|contest|competition|program|challenge)\b",
-        "",
-        clean_ctx,
-        flags=re.I,
-    )
+    clean_ctx = re.sub(r"\b(the|and|for|of|in|on|at|to|open|annual|international|national|all|russian|olympiad|contest|competition|program|challenge)\b", "", clean_ctx, flags=re.I)
     clean_ctx = re.sub(r"\s+", " ", clean_ctx).strip()[:65]
     ctx_clause = f"related to {clean_ctx}, " if len(clean_ctx) >= 5 else ""
 
@@ -720,7 +729,7 @@ def download_valid_official_photo(img_url: str) -> Tuple[Optional[bytes], str]:
 
 
 def generate_cover_via_runware(row: Dict[str, Any]) -> Optional[bytes]:
-    """Call Runware REST API (FLUX.1 schnell) to generate a 768x448 WEBP real-life photograph."""
+    """Call Runware REST API (FLUX.1 schnell) to generate an 768x448 WEBP real-life photograph."""
     if not RUNWARE_API_KEY:
         return None
     prompt, seed = build_photo_prompt(row)
@@ -801,7 +810,7 @@ def ensure_cover_for_row(
     if not sb.storage_ready:
         return None
 
-    # Step 1: Try real photo from organizer's website
+    # Step 1: Try real photo from organizer's website (either scraped during verification or fetched now)
     candidate_og = og_hint_url
     if not candidate_og and is_good_official_image_url(existing_img) and "runware.ai" not in existing_img:
         candidate_og = existing_img
@@ -1007,13 +1016,39 @@ def extract_json_block(text: str) -> Any:
     return None
 
 
+def _pick_gemini_key() -> Optional[str]:
+    global _KEY_RR_IDX
+    if not GEMINI_API_KEYS:
+        return None
+    now = time.time()
+    with _LLM_LOCK:
+        n = len(GEMINI_API_KEYS)
+        for offset in range(n):
+            idx = (_KEY_RR_IDX + offset) % n
+            key = GEMINI_API_KEYS[idx]
+            if now >= _KEY_COOLDOWN_UNTIL.get(key, 0.0):
+                _KEY_RR_IDX = (idx + 1) % n
+                return key
+        return min(GEMINI_API_KEYS, key=lambda k: _KEY_COOLDOWN_UNTIL.get(k, 0.0))
+
+
+def _pick_ordered_models() -> List[str]:
+    now = time.time()
+    with _LLM_LOCK:
+        ready = [m for m in GEMINI_MODELS if now >= _MODEL_COOLDOWN_UNTIL.get(m, 0.0)]
+        cooling = [m for m in GEMINI_MODELS if now < _MODEL_COOLDOWN_UNTIL.get(m, 0.0)]
+        cooling.sort(key=lambda m: _MODEL_COOLDOWN_UNTIL.get(m, 0.0))
+    return ready + cooling
+
+
 def call_gemini(
     prompt: str,
     use_search: bool = False,
     expect_json: bool = True,
-    max_retries: int = 3,
+    max_retries: int = 2,
 ) -> Tuple[bool, Any]:
-    if not GEMINI_API_KEY:
+    global _LAST_LLM_TS
+    if not GEMINI_API_KEYS:
         raise RuntimeError("GEMINI_API_KEY is missing!")
 
     body: Dict[str, Any] = {
@@ -1025,32 +1060,78 @@ def call_gemini(
     elif expect_json:
         body["generationConfig"]["responseMimeType"] = "application/json"
 
-    headers_gem = {
-        "Content-Type": "application/json",
-        "X-goog-api-key": GEMINI_API_KEY,
-    }
+    for model in _pick_ordered_models():
+        now = time.time()
+        with _LLM_LOCK:
+            cd_until = _MODEL_COOLDOWN_UNTIL.get(model, 0.0)
+        if now < cd_until:
+            with _LLM_LOCK:
+                any_ready = any(now >= _MODEL_COOLDOWN_UNTIL.get(m, 0.0) for m in GEMINI_MODELS)
+            if any_ready:
+                continue
+            time.sleep(min(6.0, cd_until - now))
 
-    for model in GEMINI_MODELS:
         endpoint = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent"
         )
+
         for attempt in range(max_retries):
-            try:
-                r = requests.post(endpoint, headers=headers_gem, json=body, timeout=45)
-                if r.status_code == 429:
-                    wait = (2 ** attempt) * 2.5 + random.uniform(0.4, 1.4)
-                    time.sleep(wait)
-                    continue
-                if r.status_code == 404:
-                    break
-                if not r.ok:
-                    if attempt == max_retries - 1:
-                        log(f"Gemini {model} HTTP {r.status_code}: {r.text[:160]}")
-                        break
-                    time.sleep(1.5)
+            api_key = _pick_gemini_key()
+            if not api_key:
+                return False, None
+
+            with _LLM_SEM:
+                with _LLM_LOCK:
+                    gap = 0.35 - (time.time() - _LAST_LLM_TS)
+                    if gap > 0:
+                        time.sleep(gap)
+                    _LAST_LLM_TS = time.time()
+
+                headers_gem = {
+                    "Content-Type": "application/json",
+                    "X-goog-api-key": api_key,
+                }
+                try:
+                    r = requests.post(endpoint, headers=headers_gem, json=body, timeout=40)
+                except Exception:
+                    time.sleep(1.2)
                     continue
 
+            if r.status_code == 503:
+                with _LLM_LOCK:
+                    _MODEL_COOLDOWN_UNTIL[model] = time.time() + 45.0
+                log(f"Gemini {model} HTTP 503 (high demand) -> switching to next model for 45s")
+                break
+
+            if r.status_code == 429:
+                with _LLM_LOCK:
+                    _KEY_COOLDOWN_UNTIL[api_key] = time.time() + 18.0
+                    if len(GEMINI_API_KEYS) == 1:
+                        _MODEL_COOLDOWN_UNTIL[model] = time.time() + 20.0
+                if len(GEMINI_API_KEYS) > 1:
+                    time.sleep(0.5)
+                    continue
+                if attempt == 0:
+                    time.sleep(3.0 + random.uniform(0.3, 1.0))
+                    continue
+                log(f"Gemini {model} HTTP 429 (rate limit) -> switching model")
+                break
+
+            if r.status_code in (400, 404):
+                with _LLM_LOCK:
+                    _MODEL_COOLDOWN_UNTIL[model] = time.time() + 3600.0
+                log(f"Gemini {model} HTTP {r.status_code} -> disabling for this run")
+                break
+
+            if not r.ok:
+                if attempt == max_retries - 1:
+                    log(f"Gemini {model} HTTP {r.status_code}: {r.text[:140]}")
+                    break
+                time.sleep(1.2)
+                continue
+
+            try:
                 data = r.json()
                 cands = data.get("candidates") or []
                 if not cands:
@@ -1066,7 +1147,7 @@ def call_gemini(
                 else:
                     return True, txt
             except Exception:
-                time.sleep(1.5)
+                time.sleep(1.0)
     return False, None
 
 
@@ -1398,6 +1479,7 @@ def main() -> int:
         return 1
 
     log(f"=== NexUp Sync & Real Photo Cover Pipeline started ({TODAY_ISO}) ===")
+    log(f"Gemini keys loaded: {len(GEMINI_API_KEYS)} | Models: {GEMINI_MODELS} | LLM concurrency: {LLM_CONCURRENCY}")
     log(f"Runware cover generation: {'ENABLED (' + RUNWARE_MODEL + ')' if RUNWARE_API_KEY else 'DISABLED (set RUNWARE_API_KEY secret)'}")
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
@@ -1423,6 +1505,60 @@ def main() -> int:
             existing_by_id[s["id"]] = dict(s)
             existing_rows.append(dict(s))
 
+    og_hints_by_id: Dict[str, str] = {}
+    covers_done_total = 0
+
+    def _run_cover_generation(limit_count: int, label: str) -> int:
+        if limit_count <= 0 or not sb.storage_ready or not (RUNWARE_API_KEY or og_hints_by_id):
+            return 0
+        cover_candidates: List[Dict[str, Any]] = []
+        for row in existing_by_id.values():
+            if not is_active_dated(row):
+                continue
+            cur_img = str(row.get("image") or row.get("cover_url") or row.get("og_image") or "").strip()
+            if not FORCE_REGEN_COVERS and is_permanent_nexup_cover(cur_img):
+                continue
+            cover_candidates.append(row)
+
+        cover_candidates.sort(key=lambda r: str(r.get("deadline") or "9999-12-31"))
+        cover_batch = cover_candidates[:limit_count]
+        log(f"[{label}] Active cards needing real photo covers: {len(cover_candidates)} (processing {len(cover_batch)}).")
+        if not cover_batch:
+            return 0
+
+        cover_updated: List[Dict[str, Any]] = []
+
+        def _cover_worker(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            rid = str(row.get("id") or "")
+            u_key = normalize_url(str(row.get("url") or ""))
+            og_hint = og_hints_by_id.get(rid) or (url_cache.get(u_key) or {}).get("og_image", "")
+            new_url = ensure_cover_for_row(row, sb, cover_cache, og_hint_url=og_hint)
+            if not new_url:
+                return None
+            patched = dict(row)
+            patched["image"] = new_url
+            patched["cover_url"] = new_url
+            patched["og_image"] = new_url
+            return patched
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=COVER_CONCURRENCY) as pool:
+            for res_row in pool.map(_cover_worker, cover_batch):
+                if res_row:
+                    cover_updated.append(res_row)
+                    existing_by_id[str(res_row["id"])] = res_row
+
+        if cover_updated:
+            n_cov = sb.upsert_activities(cover_updated)
+            log(f"[{label}] Uploaded & saved {n_cov} permanent real photo covers to Supabase Storage!")
+            save_cache(cache)
+            return n_cov
+        return 0
+
+    # -------------------------------------------------------------------------
+    # STEP 0 (FAST): GENERATE REAL PHOTO COVERS IMMEDIATELY (NO WAITING FOR GEMINI!)
+    # -------------------------------------------------------------------------
+    covers_done_total += _run_cover_generation(MAX_COVERS_PER_RUN, "COVERS-FAST")
+
     # -------------------------------------------------------------------------
     # STEP 1: LIVE DEADLINE VERIFICATION
     # -------------------------------------------------------------------------
@@ -1443,7 +1579,6 @@ def main() -> int:
     log(f"Unique URLs needing live verification: {len(urls_ranked)} (checking {len(batch_urls)} this run).")
 
     updated_rows: List[Dict[str, Any]] = []
-    og_hints_by_id: Dict[str, str] = {}
     stats = {"open": 0, "closed": 0, "unknown": 0, "transient_error": 0}
 
     def _worker(u_key: str) -> Tuple[str, Dict[str, Any]]:
@@ -1567,48 +1702,11 @@ def main() -> int:
         cache["cursor"] = (cursor + attempts) % combos
 
     # -------------------------------------------------------------------------
-    # STEP 3: GENERATE & UPLOAD REAL PHOTO COVERS TO SUPABASE STORAGE
+    # STEP 3: GENERATE COVERS FOR NEWLY VERIFIED / DISCOVERED CARDS
     # -------------------------------------------------------------------------
-    if MAX_COVERS_PER_RUN > 0 and sb.storage_ready and (RUNWARE_API_KEY or og_hints_by_id):
-        cover_candidates: List[Dict[str, Any]] = []
-        for row in existing_by_id.values():
-            if not is_active_dated(row):
-                continue
-            cur_img = str(row.get("image") or row.get("cover_url") or row.get("og_image") or "").strip()
-            if not FORCE_REGEN_COVERS and is_permanent_nexup_cover(cur_img):
-                continue
-            cover_candidates.append(row)
-
-        # Prioritize soonest deadlines first so top cards get real photos right away!
-        cover_candidates.sort(key=lambda r: str(r.get("deadline") or "9999-12-31"))
-        cover_batch = cover_candidates[:MAX_COVERS_PER_RUN]
-        log(f"Active cards needing real photo covers: {len(cover_candidates)} (processing {len(cover_batch)} this run).")
-
-        if cover_batch:
-            cover_updated: List[Dict[str, Any]] = []
-
-            def _cover_worker(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-                rid = str(row.get("id") or "")
-                u_key = normalize_url(str(row.get("url") or ""))
-                og_hint = og_hints_by_id.get(rid) or (url_cache.get(u_key) or {}).get("og_image", "")
-                new_url = ensure_cover_for_row(row, sb, cover_cache, og_hint_url=og_hint)
-                if not new_url:
-                    return None
-                patched = dict(row)
-                patched["image"] = new_url
-                patched["cover_url"] = new_url
-                patched["og_image"] = new_url
-                return patched
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=COVER_CONCURRENCY) as pool:
-                for res_row in pool.map(_cover_worker, cover_batch):
-                    if res_row:
-                        cover_updated.append(res_row)
-                        existing_by_id[str(res_row["id"])] = res_row
-
-            if cover_updated:
-                n_cov = sb.upsert_activities(cover_updated)
-                log(f"Uploaded & saved {n_cov} permanent real photo covers to Supabase Storage!")
+    remaining_covers = max(0, MAX_COVERS_PER_RUN - covers_done_total)
+    if remaining_covers > 0:
+        covers_done_total += _run_cover_generation(remaining_covers, "COVERS-NEW")
 
     save_cache(cache)
     final_active = count_active(list(existing_by_id.values()))
