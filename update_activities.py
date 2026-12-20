@@ -75,7 +75,6 @@ RUNWARE_LLM_MODELS = (
     "deepseek:v4.1@flash-1214",
     "minimax:m3.1@flash",
     "deepseek:v4@flash",
-    "openai:gpt@5.4-mini",
 ]
 
 _LLM_LOCK = threading.Lock()
@@ -1387,11 +1386,111 @@ def call_runware_llm(
 # =============================================================================
 # AI DEADLINE VERIFICATION (DIRECT SITE + SEARCH GROUNDING FALLBACK)
 # =============================================================================
+def _parse_verified_llm_result(res: Dict[str, Any], og_img: str, method: str) -> Optional[Dict[str, Any]]:
+    st = str(res.get("status") or "").lower().strip()
+    dtype = normalize_deadline_mode(res.get("deadline_type") or res.get("deadlineMode") or st)
+    dl = res.get("deadline")
+    rd = res.get("result_date")
+    label = str(res.get("deadline_label") or res.get("approxDeadlineRu") or "").strip()[:80]
+    quote = str(res.get("quote") or "")[:200]
+    valid_rd = rd if is_valid_iso_date(rd) else None
+
+    if st == "rolling" or dtype == "rolling":
+        return {
+            "ok": True,
+            "status": "rolling",
+            "deadline_type": "rolling",
+            "deadline_label": label or "Круглогодично",
+            "deadline": None,
+            "result_date": valid_rd,
+            "og_image": og_img,
+            "method": method,
+            "quote": quote,
+        }
+
+    if st == "approx" or dtype == "approx":
+        return {
+            "ok": True,
+            "status": "approx",
+            "deadline_type": "approx",
+            "deadline_label": label or "Сроки уточняются",
+            "deadline": dl if (is_valid_iso_date(dl) and dl >= TODAY_ISO) else None,
+            "result_date": valid_rd,
+            "og_image": og_img,
+            "method": method,
+            "quote": quote,
+        }
+
+    if st == "projected" or dtype == "projected":
+        proj_dl = dl if (is_valid_iso_date(dl) and dl >= TODAY_ISO) else None
+        if not proj_dl and is_valid_iso_date(dl) and dl < TODAY_ISO:
+            try:
+                d_old = datetime.date.fromisoformat(dl)
+                while d_old < TODAY:
+                    d_old = d_old.replace(year=d_old.year + 1)
+                proj_dl = d_old.isoformat()
+            except Exception:
+                proj_dl = None
+        return {
+            "ok": True,
+            "status": "projected",
+            "deadline_type": "projected",
+            "deadline_label": label or (f"~{proj_dl} (ожидается)" if proj_dl else "Ежегодно (ожидается)"),
+            "deadline": proj_dl,
+            "result_date": valid_rd,
+            "og_image": og_img,
+            "method": method,
+            "quote": quote,
+        }
+
+    if st == "open" and is_valid_iso_date(dl) and dl >= TODAY_ISO:
+        return {
+            "ok": True,
+            "status": "open",
+            "deadline_type": "exact",
+            "deadline_label": label,
+            "deadline": dl,
+            "result_date": valid_rd,
+            "og_image": og_img,
+            "method": method,
+            "quote": quote,
+        }
+
+    if st == "closed":
+        past_dl = dl if (is_valid_iso_date(dl) and dl < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
+        return {
+            "ok": True,
+            "status": "closed",
+            "deadline_type": "expired",
+            "deadline_label": "",
+            "deadline": past_dl,
+            "result_date": valid_rd,
+            "og_image": og_img,
+            "method": method,
+            "quote": quote,
+        }
+
+    if st == "unknown":
+        return {
+            "ok": True,
+            "status": "unknown",
+            "deadline_type": "unknown",
+            "deadline_label": "",
+            "deadline": None,
+            "result_date": valid_rd,
+            "og_image": og_img,
+            "method": method,
+            "quote": quote,
+        }
+
+    return None
+
+
 def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
     """
     Checks the real current-season deadline directly from the organizer website via Runware LLM,
     falling back to live web search snippets + Runware LLM if the page is JS-only or lacks dates.
-    NEVER fabricates a date. ZERO Gemini API calls.
+    Supports 5 clean types: exact, projected (based on last year schedule), approx, rolling, unknown.
     """
     http_status, site_text, og_img = crawl_organizer_site(url)
 
@@ -1399,6 +1498,8 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
         return {
             "ok": True,
             "status": "closed",
+            "deadline_type": "expired",
+            "deadline_label": "",
             "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
             "result_date": None,
             "og_image": "",
@@ -1410,6 +1511,8 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
         return {
             "ok": True,
             "status": "closed",
+            "deadline_type": "expired",
+            "deadline_label": "",
             "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
             "result_date": None,
             "og_image": "",
@@ -1428,49 +1531,32 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
     if has_useful_text:
         prompt_html = (
             f"You are a strict fact-checker verifying official application deadlines.\n"
-            f"Today's date is {TODAY_ISO}.\n"
+            f"Today is {TODAY_ISO}.\n"
             f'Opportunity: "{title}"\n'
             f'Organizer: "{organizer}"\n'
             f"Official URL: {url}\n\n"
-            f"Below is text scraped RIGHT NOW from the organizer's official website and subpages:\n"
+            f"Below is text scraped RIGHT NOW from the organizer website and subpages:\n"
             f"---\n{site_text}\n---\n\n"
             f"TASK:\n"
-            f"1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).\n"
-            f'2. NEVER confuse the competition/tournament/event date with the registration deadline! If the text only shows the event date and does NOT state when registration closes, return status="need_search".\n'
-            f"3. NEVER invent or guess a date. Only fill result_date if officially stated (otherwise null).\n"
-            f'4. If the website explicitly says the current season already ended / registration is closed and does NOT give an exact future deadline for the next season, return status="closed".\n'
-            f'5. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".\n'
-            f'6. If the text does NOT clearly contain the registration deadline, return status="need_search".\n\n'
-            f'Return ONLY valid JSON with these exact keys:\n'
-            f'{{"status": "open" | "closed" | "need_search" | "unknown", "deadline": "YYYY-MM-DD" or null, "result_date": "YYYY-MM-DD" or null, "quote": "short exact quote from the page"}}'
+            f"1. Parse ANY date format (US Feb 28, 2027 / 02/28/2027, EU/RU 28.02.2027 / 28 февраля) and normalize to YYYY-MM-DD.\n"
+            f"2. Determine the registration/application deadline status relative to {TODAY_ISO}:\n"
+            f'   - "open" (deadline_type="exact"): explicit upcoming registration deadline >= {TODAY_ISO}.\n'
+            f'   - "rolling" (deadline_type="rolling"): explicitly year-round / rolling / ongoing admissions (set deadline_label="Круглогодично", deadline=null).\n'
+            f'   - "approx" (deadline_type="approx"): site states an approximate window without exact day (e.g. "в конце февраля", "весной 2027", "в марте") — put short Russian label in deadline_label.\n'
+            f'   - "projected" (deadline_type="projected"): site shows LAST YEAR deadline for an annual recurring event, so project the same date next cycle (>= {TODAY_ISO}) and set deadline_label like "~28 фев (ожидается)".\n'
+            f'   - "closed": one-time event that permanently ended or explicitly closed with no next cycle.\n'
+            f'   - "need_search": text has no deadline info at all.\n\n'
+            f'Return ONLY valid JSON:\n'
+            f'{{"status": "open" | "projected" | "approx" | "rolling" | "closed" | "need_search", '
+            f'"deadline_type": "exact" | "projected" | "approx" | "rolling" | "expired" | "unknown", '
+            f'"deadline": "YYYY-MM-DD" or null, "deadline_label": "short Russian label or empty string", '
+            f'"result_date": "YYYY-MM-DD" or null, "quote": "short exact quote"}}'
         )
         ok, res = call_runware_llm(prompt_html, expect_json=True, max_tokens=600)
-        if ok and isinstance(res, dict):
-            st = str(res.get("status") or "").lower().strip()
-            dl = res.get("deadline")
-            rd = res.get("result_date")
-            quote = str(res.get("quote") or "")[:200]
-            if st == "open" and is_valid_iso_date(dl) and dl >= TODAY_ISO:
-                return {
-                    "ok": True,
-                    "status": "open",
-                    "deadline": dl,
-                    "result_date": rd if is_valid_iso_date(rd) else None,
-                    "og_image": og_img,
-                    "method": "direct_html_runware",
-                    "quote": quote,
-                }
-            if st == "closed":
-                past_dl = dl if (is_valid_iso_date(dl) and dl < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
-                return {
-                    "ok": True,
-                    "status": "closed",
-                    "deadline": past_dl,
-                    "result_date": rd if is_valid_iso_date(rd) else None,
-                    "og_image": og_img,
-                    "method": "direct_html_runware",
-                    "quote": quote,
-                }
+        if ok and isinstance(res, dict) and str(res.get("status") or "").lower().strip() != "need_search":
+            parsed = _parse_verified_llm_result(res, og_img, "direct_html_runware")
+            if parsed:
+                return parsed
 
     # Live web search fallback -> Runware LLM parses real search snippets
     domain = strip_www(urllib.parse.urlsplit(url).netloc)
@@ -1485,6 +1571,8 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
         return {
             "ok": True,
             "status": "unknown",
+            "deadline_type": "unknown",
+            "deadline_label": "",
             "deadline": None,
             "result_date": None,
             "og_image": og_img,
@@ -1494,59 +1582,41 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
 
     search_blob = format_search_results(snippets)
     prompt_search = (
-        f"Today's exact date is {TODAY_ISO}.\n"
+        f"Today is {TODAY_ISO}.\n"
         f"Analyze the following LIVE web search results for the official registration/application deadline of:\n"
         f'"{title}" (Organizer: {organizer}, Official site: {url}).\n\n'
         f"WEB SEARCH RESULTS:\n---\n{search_blob}\n---\n\n"
         f"STRICT RULES:\n"
-        f"- Rely ONLY on the snippets above (official sites or authoritative portals like olimpiada.ru, daryn.kz, man.gov.ua).\n"
-        f"- Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date!\n"
-        f"- NEVER guess or fabricate a deadline or result_date.\n"
-        f'- If the snippets show the current season ALREADY ENDED and no exact future deadline is published, return status="closed".\n'
-        f'- If registration is currently OPEN or upcoming with an officially published deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".\n'
-        f'- If no concrete registration deadline is mentioned in the snippets, return status="unknown" and deadline=null.\n\n'
+        f"- Parse ANY date format (US Feb 28, 2027, EU/RU 28.02.2027) and normalize to YYYY-MM-DD.\n"
+        f'- "open" (deadline_type="exact"): explicit upcoming deadline >= {TODAY_ISO}.\n'
+        f'- "rolling" (deadline_type="rolling"): explicitly year-round / rolling / ongoing (deadline_label="Круглогодично", deadline=null).\n'
+        f'- "approx" (deadline_type="approx"): approximate window like "в конце февраля", "весной" (put short Russian text in deadline_label).\n'
+        f'- "projected" (deadline_type="projected"): snippets show LAST YEAR deadline for an annual recurring event — shift date to upcoming cycle (>= {TODAY_ISO}) and set deadline_label like "~конец февраля (ожидается)".\n'
+        f'- "closed": one-time event permanently ended.\n'
+        f'- "unknown": no deadline info at all in the snippets.\n\n'
         f'Return ONLY raw JSON:\n'
-        f'{{"status": "open" | "closed" | "unknown", "deadline": "YYYY-MM-DD" or null, "result_date": "YYYY-MM-DD" or null, "quote": "brief factual note with source"}}'
+        f'{{"status": "open" | "projected" | "approx" | "rolling" | "closed" | "unknown", '
+        f'"deadline_type": "exact" | "projected" | "approx" | "rolling" | "expired" | "unknown", '
+        f'"deadline": "YYYY-MM-DD" or null, "deadline_label": "short Russian label or empty string", '
+        f'"result_date": "YYYY-MM-DD" or null, "quote": "brief factual note with source"}}'
     )
     ok_s, res_s = call_runware_llm(prompt_search, expect_json=True, max_tokens=600)
     if ok_s and isinstance(res_s, dict):
-        st = str(res_s.get("status") or "").lower().strip()
-        dl = res_s.get("deadline")
-        rd = res_s.get("result_date")
-        quote = str(res_s.get("quote") or "")[:200]
-        if st == "open" and is_valid_iso_date(dl) and dl >= TODAY_ISO:
-            return {
-                "ok": True,
-                "status": "open",
-                "deadline": dl,
-                "result_date": rd if is_valid_iso_date(rd) else None,
-                "og_image": og_img,
-                "method": "web_search_runware",
-                "quote": quote,
-            }
-        if st == "closed":
-            past_dl = dl if (is_valid_iso_date(dl) and dl < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
-            return {
-                "ok": True,
-                "status": "closed",
-                "deadline": past_dl,
-                "result_date": rd if is_valid_iso_date(rd) else None,
-                "og_image": og_img,
-                "method": "web_search_runware",
-                "quote": quote,
-            }
-        if st == "unknown":
-            return {
-                "ok": True,
-                "status": "unknown",
-                "deadline": None,
-                "result_date": rd if is_valid_iso_date(rd) else None,
-                "og_image": og_img,
-                "method": "web_search_unknown",
-                "quote": quote,
-            }
+        parsed_s = _parse_verified_llm_result(res_s, og_img, "web_search_runware")
+        if parsed_s:
+            return parsed_s
 
-    return {"ok": False, "status": "transient_error", "deadline": None, "result_date": None, "og_image": og_img, "method": "failed", "quote": ""}
+    return {
+        "ok": False,
+        "status": "transient_error",
+        "deadline_type": "unknown",
+        "deadline_label": "",
+        "deadline": None,
+        "result_date": None,
+        "og_image": og_img,
+        "method": "failed",
+        "quote": "",
+    }
 
 
 # =============================================================================
@@ -1900,7 +1970,7 @@ def main() -> int:
     log(f"Unique URLs needing live verification: {len(urls_ranked)} (checking {len(batch_urls)} this run).")
 
     updated_rows: List[Dict[str, Any]] = []
-    stats = {"open": 0, "closed": 0, "unknown": 0, "transient_error": 0}
+    stats = {"open": 0, "projected": 0, "approx": 0, "rolling": 0, "closed": 0, "unknown": 0, "transient_error": 0}
 
     def _worker(u_key: str) -> Tuple[str, Dict[str, Any]]:
         sample = url_to_rows[u_key][0]
