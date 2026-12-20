@@ -517,6 +517,9 @@ class SupabaseClient:
             "stagesRu": ["stagesRu", "stages_ru"],
             "stagesEn": ["stagesEn", "stages_en"],
             "deadlineStatus": ["deadline_status", "deadlineStatus"],
+            "deadlineMode": ["deadline_type", "deadline_mode", "deadlineMode"],
+            "deadline_type": ["deadline_type", "deadline_mode", "deadlineMode"],
+            "deadline_label": ["deadline_label", "deadlineLabel", "approxDeadlineRu"],
             "verifiedAt": ["deadline_verified_at", "verified_at", "verifiedAt"],
         }
         out: Dict[str, Any] = {}
@@ -1747,26 +1750,27 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
 
 def normalize_deadline_mode(val: Any) -> str:
     s = str(val or "").strip().lower()
-    if s in ("rolling", "year_round", "year-round", "always", "ongoing"):
+    if s in ("rolling", "year_round", "year-round", "always", "ongoing", "круглогодично"):
         return "rolling"
-    if s in ("projected", "estimated", "approx", "approximate"):
+    if s in ("approx", "approximate", "period", "season", "примерно", "приблизительно"):
+        return "approx"
+    if s in ("projected", "estimated", "expected", "ожидается", "предполагаемый"):
         return "projected"
-    return "exact"
+    if s in ("exact", "open", "dated"):
+        return "exact"
+    return "unknown"
 
 
 def is_active_dated(r: Dict[str, Any]) -> bool:
     st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
     if st in ("closed", "expired"):
         return False
-    mode = normalize_deadline_mode(r.get("deadline_mode") or r.get("deadlineMode") or r.get("deadline_type"))
-    if mode == "rolling" or st == "rolling":
+    mode = normalize_deadline_mode(r.get("deadline_type") or r.get("deadline_mode") or r.get("deadlineMode"))
+    if mode in ("rolling", "projected", "approx") or st in ("rolling", "projected", "approx"):
         return True
     dl = str(r.get("deadline") or "").strip()
     if dl and is_valid_iso_date(dl) and dl >= TODAY_ISO:
         return True
-    if mode == "projected" or st in ("projected", "unknown", ""):
-        # Include projected/approx/year-round catalog entries in active pool so catalog scales to 3,000+
-        return bool(str(r.get("title") or "").strip())
     return False
 
 
@@ -1931,6 +1935,9 @@ def main() -> int:
                     patched["deadline"] = res.get("deadline")
                     if res.get("result_date"):
                         patched["resultDate"] = res["result_date"]
+                    d_type = res.get("deadline_type") or ("exact" if (st == "open" and res.get("deadline")) else (st if st in ("rolling", "projected", "approx") else "unknown"))
+                    patched["deadline_type"] = d_type
+                    patched["deadline_label"] = str(res.get("deadline_label") or "")
                     patched["deadlineStatus"] = st
                     patched["verifiedAt"] = TODAY_ISO
                     if res.get("og_image"):
