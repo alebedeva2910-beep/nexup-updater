@@ -46,6 +46,7 @@ warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 RUNWARE_API_KEY = os.environ.get("RUNWARE_API_KEY", "").strip()
 RUNWARE_MODEL = os.environ.get("RUNWARE_MODEL", "runware:100@1").strip()
+PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_SERVICE_KEY = (
     os.environ.get("SUPABASE_SERVICE_KEY", "")
@@ -64,7 +65,7 @@ FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "tr
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
 CONCURRENCY = int(os.environ.get("CONCURRENCY", "10"))
 LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "4"))
-COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
+COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "1"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
 # Support 1 or multiple comma-separated Google AI Studio keys in GEMINI_API_KEY
@@ -83,6 +84,9 @@ _MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
 _KEY_COOLDOWN_UNTIL: Dict[str, float] = {}
 _KEY_RR_IDX = 0
 _LAST_LLM_TS = 0.0
+_RUNWARE_OUT_OF_CREDITS = False
+_COVER_LOCK = threading.Lock()
+_PEXELS_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
 
 TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 TODAY_ISO = TODAY.isoformat()
@@ -347,11 +351,13 @@ def load_cache() -> Dict[str, Any]:
                 if isinstance(data, dict):
                     data.setdefault("urls", {})
                     data.setdefault("covers", {})
+                    data.setdefault("used_og_urls", [])
+                    data.setdefault("used_pexels_ids", [])
                     data.setdefault("cursor", 0)
                     return data
         except Exception as exc:
             log(f"Warning: could not read {CACHE_FILE}: {exc}")
-    return {"urls": {}, "covers": {}, "cursor": 0}
+    return {"urls": {}, "covers": {}, "used_og_urls": [], "used_pexels_ids": [], "cursor": 0}
 
 
 def save_cache(cache: Dict[str, Any]) -> None:
@@ -638,8 +644,43 @@ SUBJECT_PHOTO_SCENES = [
 ]
 
 
+PHOTO_VARIATIONS = [
+    "wide editorial shot, warm morning sunlight",
+    "medium candid shot, bright natural daylight",
+    "documentary over-the-shoulder angle, soft indoor window light",
+    "dynamic three-quarter perspective, crisp natural colors",
+    "environmental portrait angle, authentic documentary lighting",
+    "eye-level photojournalism framing, clean modern background",
+]
+
+PEXELS_SUBJECT_QUERIES = [
+    (re.compile(r"археол|раскопк|archaeolog", re.I), ["archaeology excavation", "ancient ruins history", "museum artifacts"]),
+    (re.compile(r"шахмат|chess", re.I), ["chess tournament players", "playing chess competition"]),
+    (re.compile(r"медиц|фарма|врач|хирург|medic|pharma", re.I), ["medical students laboratory", "doctor hospital research"]),
+    (re.compile(r"робот|robot", re.I), ["robotics engineering students", "building robot workshop"]),
+    (re.compile(r"авиац|ракет|космос|астро|space|astro|rocket|aerospace|nasa", re.I), ["astronomy telescope night", "observatory stars", "aerospace engineering"]),
+    (re.compile(r"кибер|cyber|ctf|безопасн", re.I), ["cybersecurity coding laptop", "computer programming team"]),
+    (re.compile(r"искусствен|машинн|анализ данн|нейросет|\bai\b|\bml\b|data\s*science", re.I), ["data science students laptop", "tech hackathon team"]),
+    (re.compile(r"информат|программ|хакатон|веб|игр|алгоритм|code|software|hackathon", re.I), ["students hackathon coding", "software developers teamwork", "programming university"]),
+    (re.compile(r"инжен|энергет|engineer|energy", re.I), ["engineering workshop students", "electronics laboratory project", "mechanical engineering lab"]),
+    (re.compile(r"физик|квант|physics|cern", re.I), ["physics laboratory experiment", "science lab equipment students"]),
+    (re.compile(r"матем|алгебр|геометр|math|hmmt", re.I), ["students chalkboard math", "university classroom exam", "studying mathematics"]),
+    (re.compile(r"био|генет|нейро|brain|igem|bio", re.I), ["biology microscope laboratory", "genetics science lab students"]),
+    (re.compile(r"хими|материал|нано|chem|material|nano", re.I), ["chemistry lab experiment", "science students glassware"]),
+    (re.compile(r"эколог|климат|геолог|географ|природ|волонт|eco|climate|geolog", re.I), ["environmental science fieldwork", "ecology students nature", "geology expedition"]),
+    (re.compile(r"эконом|финанс|предприн|менедж|маркет|бизнес|стартап|econ|business|startup|finance", re.I), ["startup pitch presentation", "business conference speaker", "economics students meeting"]),
+    (re.compile(r"прав|юрис|полит|диплом|дебат|модель оон|law|policy|diplom|debate|mun", re.I), ["conference debate microphone", "university lecture hall speaker", "diplomacy summit"]),
+    (re.compile(r"социол|психол|когнит|урбан|наставн|sociol|psych|urban", re.I), ["university seminar discussion", "students teamwork table"]),
+    (re.compile(r"истори|антропол|востоков|филос|культур|history|philos|anthrop", re.I), ["historic library students", "museum exhibition history"]),
+    (re.compile(r"литер|язык|лингв|письм|журн|медиа|эссе|lit|lang|lingu|writing|essay|journal", re.I), ["university library reading", "students writing notebook"]),
+    (re.compile(r"кино|музык|театр|режисс|cinema|film|music|theater", re.I), ["filmmaking camera crew", "music theater stage"]),
+    (re.compile(r"дизайн|ux|ui|архит|3d|фото|рисов|иллюстр|design|archit|art|photo", re.I), ["architecture studio model", "creative design students"]),
+    (re.compile(r"спорт|футбол|баскет|плаван|теннис|бег|туризм|лыж|sport", re.I), ["track athletes competition", "youth sports stadium"]),
+]
+
+
 def build_photo_prompt(row: Dict[str, Any]) -> Tuple[str, int]:
-    """Create a rich, photorealistic documentary prompt tailored to the specific event."""
+    """Create a rich, unique photorealistic documentary prompt tailored to the specific event."""
     subject = str(row.get("subject") or "")
     title_en = str(row.get("titleEn") or row.get("title_en") or "")
     title_ru = str(row.get("title") or "")
@@ -662,21 +703,87 @@ def build_photo_prompt(row: Dict[str, Any]) -> Tuple[str, int]:
     elif "Программа" in ev_type:
         setting_hint = "inspiring university campus summer school atmosphere, "
 
-    # Clean English context snippet from titleEn (strip years/numbers/brackets)
     clean_ctx = re.sub(r"[^A-Za-z\s\-]", " ", title_en)
-    clean_ctx = re.sub(r"\b(the|and|for|of|in|on|at|to|open|annual|international|national|all|russian|olympiad|contest|competition|program|challenge)\b", "", clean_ctx, flags=re.I)
+    clean_ctx = re.sub(
+        r"\b(the|and|for|of|in|on|at|to|open|annual|international|national|all|russian|olympiad|contest|competition|program|challenge)\b",
+        "",
+        clean_ctx,
+        flags=re.I,
+    )
     clean_ctx = re.sub(r"\s+", " ", clean_ctx).strip()[:65]
     ctx_clause = f"related to {clean_ctx}, " if len(clean_ctx) >= 5 else ""
 
+    seed_hash = int(hashlib.sha1(str(row.get("id") or title_ru).encode("utf-8")).hexdigest()[:8], 16)
+    variation = PHOTO_VARIATIONS[seed_hash % len(PHOTO_VARIATIONS)]
+
     prompt = (
         f"Candid documentary photojournalism photograph of {scene}, "
-        f"{setting_hint}{ctx_clause}"
-        "real people with natural expressions, authentic environment, natural daylight, "
+        f"{setting_hint}{ctx_clause}{variation}, "
+        "real people with natural expressions, authentic environment, "
         "shot on 35mm DSLR camera, shallow depth of field, crisp photorealistic detail, "
         "editorial reportage photography, no text, no letters, no logos, no watermarks, no illustration, no cartoon"
     )
-    seed_hash = int(hashlib.sha1(str(row.get("id") or title_ru).encode("utf-8")).hexdigest()[:8], 16)
     return prompt, seed_hash
+
+
+def fetch_unique_pexels_photo(row: Dict[str, Any], used_pexels_ids: Set[str]) -> Tuple[Optional[bytes], str, str]:
+    """Fetch a unique, never-before-used landscape photo from Pexels API matching the event subject."""
+    if not PEXELS_API_KEY:
+        return None, "", ""
+    blob = f"{row.get('subject') or ''} {row.get('titleEn') or row.get('title_en') or ''} {row.get('title') or ''}"
+    queries = ["university students science competition", "students studying classroom", "academic conference"]
+    for pat, q_list in PEXELS_SUBJECT_QUERIES:
+        if pat.search(blob):
+            queries = q_list
+            break
+
+    headers = {"Authorization": PEXELS_API_KEY}
+    for q in queries:
+        for page in (1, 2, 3):
+            cache_key = f"{q}|p{page}"
+            with _COVER_LOCK:
+                pool = _PEXELS_POOL_CACHE.get(cache_key)
+            if pool is None:
+                try:
+                    r = requests.get(
+                        "https://api.pexels.com/v1/search",
+                        headers=headers,
+                        params={"query": q, "orientation": "landscape", "per_page": 80, "page": page},
+                        timeout=15,
+                    )
+                    if not r.ok:
+                        break
+                    photos = (r.json() or {}).get("photos") or []
+                    pool = []
+                    for ph in photos:
+                        pid = str(ph.get("id") or "")
+                        src = (ph.get("src") or {}).get("large") or (ph.get("src") or {}).get("medium") or ""
+                        if pid and src:
+                            pool.append((pid, src))
+                    with _COVER_LOCK:
+                        _PEXELS_POOL_CACHE[cache_key] = pool
+                except Exception:
+                    break
+            if not pool:
+                break
+
+            chosen_pid = ""
+            chosen_url = ""
+            with _COVER_LOCK:
+                for pid, url in pool:
+                    if pid not in used_pexels_ids:
+                        used_pexels_ids.add(pid)
+                        chosen_pid = pid
+                        chosen_url = url
+                        break
+            if chosen_url:
+                try:
+                    ir = requests.get(chosen_url, timeout=18)
+                    if ir.ok and len(ir.content) > 10000:
+                        return ir.content, "image/jpeg", chosen_pid
+                except Exception:
+                    continue
+    return None, "", ""
 
 
 def extract_og_image_from_html(html: str, base_url: str) -> str:
@@ -729,8 +836,9 @@ def download_valid_official_photo(img_url: str) -> Tuple[Optional[bytes], str]:
 
 
 def generate_cover_via_runware(row: Dict[str, Any]) -> Optional[bytes]:
-    """Call Runware REST API (FLUX.1 schnell) to generate an 768x448 WEBP real-life photograph."""
-    if not RUNWARE_API_KEY:
+    """Call Runware REST API (FLUX.1 schnell) to generate a 768x448 WEBP real-life photograph."""
+    global _RUNWARE_OUT_OF_CREDITS
+    if not RUNWARE_API_KEY or _RUNWARE_OUT_OF_CREDITS:
         return None
     prompt, seed = build_photo_prompt(row)
     payload = [
@@ -760,6 +868,10 @@ def generate_cover_via_runware(row: Dict[str, Any]) -> Optional[bytes]:
             if r.status_code == 429:
                 time.sleep(2.0 * (attempt + 1))
                 continue
+            if r.status_code == 400 and ("insufficient" in r.text.lower() or "balance" in r.text.lower()):
+                _RUNWARE_OUT_OF_CREDITS = True
+                log("Runware: insufficient balance -> switching to Pexels/official fallback for remaining cards.")
+                return None
             if not r.ok:
                 if attempt == 2:
                     log(f"Runware HTTP {r.status_code}: {r.text[:180]}")
@@ -786,13 +898,16 @@ def ensure_cover_for_row(
     row: Dict[str, Any],
     sb: SupabaseClient,
     cover_cache: Dict[str, str],
+    used_og_urls: Set[str],
+    used_pexels_ids: Set[str],
     og_hint_url: str = "",
 ) -> Optional[str]:
     """
-    Guarantees a permanent, fast, photorealistic cover URL in Supabase Storage:
-    1. Reuse existing permanent Supabase cover if already generated (unless FORCE_REGEN_COVERS).
-    2. Try real official event photo (og:image) from organizer site -> re-host to Supabase Storage.
-    3. Otherwise generate photorealistic documentary photo via Runware -> upload to Supabase Storage.
+    Guarantees a UNIQUE, permanent, photorealistic cover URL in Supabase Storage:
+    1. Reuse existing permanent Supabase cover for this card (unless FORCE_REGEN_COVERS).
+    2. Try real official event photo (og:image) ONLY if that exact image URL was NOT already used by another card.
+    3. Generate a unique photorealistic documentary photo via Runware (unique seed per card).
+    4. Fallback: fetch a unique, never-before-used landscape photo from Pexels API.
     """
     act_id = str(row.get("id") or "").strip()
     if not act_id:
@@ -810,25 +925,41 @@ def ensure_cover_for_row(
     if not sb.storage_ready:
         return None
 
-    # Step 1: Try real photo from organizer's website (either scraped during verification or fetched now)
+    # Step 1: Try real photo from organizer's website (strictly deduplicated!)
     candidate_og = og_hint_url
     if not candidate_og and is_good_official_image_url(existing_img) and "runware.ai" not in existing_img:
         candidate_og = existing_img
     if candidate_og:
-        raw_bytes, ctype = download_valid_official_photo(candidate_og)
-        if raw_bytes:
-            ext = "jpg" if ctype == "image/jpeg" else ("png" if ctype == "image/png" else "webp")
-            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + f"_org.{ext}"
-            pub_url = sb.upload_cover_bytes(fname, raw_bytes, ctype)
-            if pub_url:
-                cover_cache[act_id] = pub_url
-                return pub_url
+        norm_og = normalize_url(candidate_og)
+        og_available = False
+        with _COVER_LOCK:
+            if norm_og and norm_og not in used_og_urls:
+                used_og_urls.add(norm_og)
+                og_available = True
+        if og_available:
+            raw_bytes, ctype = download_valid_official_photo(candidate_og)
+            if raw_bytes:
+                ext = "jpg" if ctype == "image/jpeg" else ("png" if ctype == "image/png" else "webp")
+                fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + f"_org.{ext}"
+                pub_url = sb.upload_cover_bytes(fname, raw_bytes, ctype)
+                if pub_url:
+                    cover_cache[act_id] = pub_url
+                    return pub_url
 
-    # Step 2: Generate photorealistic documentary image via Runware FLUX.1 [schnell]
+    # Step 2: Generate unique photorealistic documentary image via Runware FLUX.1 [schnell]
     webp_bytes = generate_cover_via_runware(row)
     if webp_bytes:
         fname = safe_storage_filename(act_id)
         pub_url = sb.upload_cover_bytes(fname, webp_bytes, "image/webp")
+        if pub_url:
+            cover_cache[act_id] = pub_url
+            return pub_url
+
+    # Step 3: Free unique photo fallback via Pexels API (zero duplicates!)
+    px_bytes, px_ctype, _ = fetch_unique_pexels_photo(row, used_pexels_ids)
+    if px_bytes:
+        fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_px.jpg"
+        pub_url = sb.upload_cover_bytes(fname, px_bytes, px_ctype or "image/jpeg")
         if pub_url:
             cover_cache[act_id] = pub_url
             return pub_url
@@ -1480,6 +1611,7 @@ def main() -> int:
 
     log(f"=== NexUp Sync & Real Photo Cover Pipeline started ({TODAY_ISO}) ===")
     log(f"Gemini keys loaded: {len(GEMINI_API_KEYS)} | Models: {GEMINI_MODELS} | LLM concurrency: {LLM_CONCURRENCY}")
+    log(f"Pexels unique fallback: {'ENABLED' if PEXELS_API_KEY else 'DISABLED (optional: set PEXELS_API_KEY secret)'}")
     log(f"Runware cover generation: {'ENABLED (' + RUNWARE_MODEL + ')' if RUNWARE_API_KEY else 'DISABLED (set RUNWARE_API_KEY secret)'}")
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
@@ -1489,6 +1621,8 @@ def main() -> int:
     cache = load_cache()
     url_cache: Dict[str, Any] = cache.setdefault("urls", {})
     cover_cache: Dict[str, str] = cache.setdefault("covers", {})
+    used_og_urls: Set[str] = set(cache.get("used_og_urls") or [])
+    used_pexels_ids: Set[str] = set(cache.get("used_pexels_ids") or [])
 
     existing_rows = sb.fetch_all_activities()
     log(f"Loaded {len(existing_rows)} existing rows from Supabase ({count_active(existing_rows)} active with exact deadline).")
@@ -1509,7 +1643,7 @@ def main() -> int:
     covers_done_total = 0
 
     def _run_cover_generation(limit_count: int, label: str) -> int:
-        if limit_count <= 0 or not sb.storage_ready or not (RUNWARE_API_KEY or og_hints_by_id):
+        if limit_count <= 0 or not sb.storage_ready or not (RUNWARE_API_KEY or PEXELS_API_KEY or og_hints_by_id):
             return 0
         cover_candidates: List[Dict[str, Any]] = []
         for row in existing_by_id.values():
@@ -1532,7 +1666,7 @@ def main() -> int:
             rid = str(row.get("id") or "")
             u_key = normalize_url(str(row.get("url") or ""))
             og_hint = og_hints_by_id.get(rid) or (url_cache.get(u_key) or {}).get("og_image", "")
-            new_url = ensure_cover_for_row(row, sb, cover_cache, og_hint_url=og_hint)
+            new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, og_hint_url=og_hint)
             if not new_url:
                 return None
             patched = dict(row)
@@ -1550,6 +1684,8 @@ def main() -> int:
         if cover_updated:
             n_cov = sb.upsert_activities(cover_updated)
             log(f"[{label}] Uploaded & saved {n_cov} permanent real photo covers to Supabase Storage!")
+            cache["used_og_urls"] = sorted(used_og_urls)
+            cache["used_pexels_ids"] = sorted(used_pexels_ids)
             save_cache(cache)
             return n_cov
         return 0
@@ -1708,6 +1844,8 @@ def main() -> int:
     if remaining_covers > 0:
         covers_done_total += _run_cover_generation(remaining_covers, "COVERS-NEW")
 
+    cache["used_og_urls"] = sorted(used_og_urls)
+    cache["used_pexels_ids"] = sorted(used_pexels_ids)
     save_cache(cache)
     final_active = count_active(list(existing_by_id.values()))
     log(f"=== Sync complete! Total verified active dated catalog: {final_active} ===")
