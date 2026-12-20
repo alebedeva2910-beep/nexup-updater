@@ -2,20 +2,28 @@ name: Daily NexUp Activities Sync
 
 on:
   schedule:
-    # Запускается 2 раза в день (в 03:00 и 15:00 UTC), чтобы дедлайны всегда были свежими
+    # Запускается 2 раза в день (в 03:00 и 15:00 UTC), чтобы дедлайны и обложки всегда были свежими
     - cron: '0 3,15 * * *'
   workflow_dispatch:
     inputs:
       verify_batch:
         description: 'Сколько уникальных сайтов организаторов проверить за запуск'
         required: false
-        default: '150'
+        default: '180'
       discover_batch:
         description: 'Сколько новых реальных карточек найти и сверить (до цели 3000+)'
         required: false
-        default: '200'
+        default: '240'
+      covers_batch:
+        description: 'Сколько реальных фото-обложек создать через Runware за запуск'
+        required: false
+        default: '150'
       force_recheck:
         description: 'Принудительно перепроверить кэшированные сайты (true/false)'
+        required: false
+        default: 'false'
+      force_regen_covers:
+        description: 'Принудительно перегенерировать обложки (true/false)'
         required: false
         default: 'false'
 
@@ -41,23 +49,26 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests beautifulsoup4
 
-      - name: Verify organizer deadlines & sync 3,000+ opportunities to Supabase
+      - name: Verify organizer deadlines, generate real covers & sync 3,000+ opportunities
         env:
           GEMINI_API_KEY: ${{ secrets.HAI }}
+          RUNWARE_API_KEY: ${{ secrets.RUNWARE_API_KEY }}
           SUPABASE_URL: "https://iyxadsquwlbogmhesalh.supabase.co"
           SUPABASE_SERVICE_KEY: ${{ secrets.HEYOO }}
           TARGET_ACTIVE_COUNT: '3000'
-          MAX_VERIFY_PER_RUN: ${{ github.event.inputs.verify_batch || '150' }}
-          MAX_DISCOVER_PER_RUN: ${{ github.event.inputs.discover_batch || '200' }}
+          MAX_VERIFY_PER_RUN: ${{ github.event.inputs.verify_batch || '180' }}
+          MAX_DISCOVER_PER_RUN: ${{ github.event.inputs.discover_batch || '240' }}
+          MAX_COVERS_PER_RUN: ${{ github.event.inputs.covers_batch || '150' }}
           FORCE_RECHECK: ${{ github.event.inputs.force_recheck || 'false' }}
+          FORCE_REGEN_COVERS: ${{ github.event.inputs.force_regen_covers || 'false' }}
         run: python update_activities.py
 
-      - name: Persist verification cache (keeps verified deadlines across updates)
+      - name: Persist verification & cover cache
         run: |
           git config user.name "NexUp Sync Bot"
           git config user.email "actions@nexup.tech"
           if [ -f verification_cache.json ]; then
             git add verification_cache.json
-            git diff --staged --quiet || git commit -m "chore: update verified deadlines cache [skip ci]"
+            git diff --staged --quiet || git commit -m "chore: update verified deadlines & covers cache [skip ci]"
             git push
           fi
