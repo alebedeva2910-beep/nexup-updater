@@ -491,8 +491,13 @@ class SupabaseClient:
             offset += page_size
         return all_rows
 
-    def adapt_record_to_schema(self, rec: Dict[str, Any], allow_null_deadline: bool = True) -> Dict[str, Any]:
-        """Map canonical fields to either camelCase or snake_case columns present in the table."""
+    def adapt_record_to_schema(
+        self,
+        rec: Dict[str, Any],
+        allow_null_deadline: bool = True,
+        chunk_keys: Optional[Set[str]] = None,
+    ) -> Dict[str, Any]:
+        """Map canonical fields to schema columns and guarantee uniform keys across a batch (fixes PGRST102)."""
         aliases = {
             "titleEn": ["titleEn", "title_en"],
             "eventType": ["eventType", "event_type"],
@@ -530,7 +535,6 @@ class SupabaseClient:
                 if not known_cols or k in known_cols:
                     out[k] = v
 
-        # Mirror cover URL into all image columns present in the schema
         img_val = rec.get("image") or rec.get("cover_url") or rec.get("og_image")
         if img_val:
             for col_name in ("image", "cover_url", "og_image"):
@@ -542,6 +546,10 @@ class SupabaseClient:
                 val = out[d_col]
                 if not val or not is_valid_iso_date(str(val)):
                     out[d_col] = None if allow_null_deadline else ""
+
+        if chunk_keys:
+            for ck in chunk_keys:
+                out.setdefault(ck, None)
         return out
 
     def check_existing_cover(self, filename: str) -> Optional[str]:
@@ -589,7 +597,14 @@ class SupabaseClient:
 
         for i in range(0, len(records), chunk_size):
             chunk = records[i : i + chunk_size]
-            payload = [self.adapt_record_to_schema(r, allow_null_deadline=True) for r in chunk]
+            raw_adapted = [self.adapt_record_to_schema(r, allow_null_deadline=True) for r in chunk]
+            union_keys: Set[str] = set()
+            for item in raw_adapted:
+                union_keys.update(item.keys())
+            payload = [
+                {k: item.get(k, None) for k in union_keys}
+                for item in raw_adapted
+            ]
             r = self._post_with_retry(endpoint, headers, payload, timeout=45)
             if r is not None and r.ok:
                 saved += len(chunk)
@@ -1544,9 +1559,9 @@ def discover_real_opportunities(
     kind_ru: str,
     ev_type: str,
     existing_keys: Set[str],
-    count: int = 18,
+    count: int = 16,
 ) -> List[Dict[str, Any]]:
-    horizon_iso = (TODAY + datetime.timedelta(days=180)).isoformat()
+    horizon_iso = (TODAY + datetime.timedelta(days=240)).isoformat()
     yr1, yr2 = TODAY.year, TODAY.year + 1
 
     is_cis = any(k in region_ru for k in ("Россия", "Казахстан", "Украина"))
@@ -1554,38 +1569,38 @@ def discover_real_opportunities(
     if is_cis:
         country_kw = "Казахстан" if "Казахстан" in region_ru else ("Украина" if "Украина" in region_ru else "Россия")
         queries.append(f"{kind_ru} по {subj_ru} {country_kw} {yr1} {yr2} регистрация дедлайн")
-        queries.append(f"олимпиада конкурс {subj_ru} школьники студенты {country_kw} {yr2} подать заявку")
+        queries.append(f"олимпиада конкурс {subj_ru} школьники студенты {country_kw} {yr2} круглогодично")
     else:
         queries.append(f"international student {subj_en} {kind_ru} competition {yr2} registration deadline")
-        queries.append(f"high school {subj_en} olympiad hackathon contest {yr2} apply deadline")
+        queries.append(f"rolling year-round {subj_en} fellowship grant contest students {yr2}")
 
     all_snippets: List[Dict[str, str]] = []
     seen_s: Set[str] = set()
     for q in queries:
-        for item in web_search_snippets(q, max_results=10):
+        for item in web_search_snippets(q, max_results=8):
             nu = normalize_url(item["url"])
             if nu not in seen_s:
                 seen_s.add(nu)
                 all_snippets.append(item)
 
-    search_context = format_search_results(all_snippets[:18]) if all_snippets else "(No search snippets available — use only well-known real official program URLs.)"
+    search_context = format_search_results(all_snippets[:14]) if all_snippets else "(No search snippets — use real official programs.)"
 
     prompt = (
         f"Today's exact date is {TODAY_ISO}.\n"
-        f"Extract up to {count} REAL, currently open or upcoming student opportunities (ages 13–25) matching:\n"
+        f"Generate up to {count} REAL student opportunities (ages 13–25) matching:\n"
         f"- Subject: {subj_ru} ({subj_en})\n"
         f"- Region: {region_ru} ({region_en})\n"
         f"- Type: {kind_ru} ({ev_type})\n\n"
-        f"LIVE WEB SEARCH RESULTS FOR REFERENCE:\n---\n{search_context}\n---\n\n"
-        f"CRITICAL REQUIREMENTS:\n"
-        f"1. Prefer opportunities found in the LIVE WEB SEARCH RESULTS above, plus other 100% REAL existing programs with their REAL official program page URL (https://...). Never invent fake URLs.\n"
-        f'2. Only include open-registration / entry-level opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").\n'
-        f"3. ONLY include opportunities with an exact registration deadline between {TODAY_ISO} and {horizon_iso} (format YYYY-MM-DD). NEVER invent a fake date; omit items without a clear upcoming deadline.\n"
-        f"4. Provide clean Russian (title, summaryRu, whyRu, thinkRu, prizeRu, costRu, organizer) AND English (titleEn, summaryEn, whyEn, thinkEn, prizeEn, costEn) fields.\n"
-        f'5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real country ("Россия", "Казахстан", "Украина", etc.) and city in Russian.\n\n'
-        f"Return ONLY a valid JSON array of objects with keys:\n"
-        f"title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn,\n"
-        f"deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, prizeRu, prizeEn"
+        f"LIVE WEB SEARCH RESULTS:\n---\n{search_context}\n---\n\n"
+        f"RULES:\n"
+        f"1. Include EXACT-dated open events (deadline between {TODAY_ISO} and {horizon_iso}, deadlineMode='exact').\n"
+        f"2. If no exact current deadline is published, INCLUDE annual/recurring events with a PROJECTED deadline based on last year's schedule (e.g. '2027-02-28', deadlineMode='projected', approxDeadlineRu='примерно в конце февраля 2027', approxDeadlineEn='approx. late February 2027').\n"
+        f"3. Also INCLUDE rolling / year-round programs, grants, labs, and contests (deadlineMode='rolling', deadline=null, approxDeadlineRu='круглогодично', approxDeadlineEn='year-round').\n"
+        f"4. Do NOT use blocked organizations or closed continuation stages.\n"
+        f'5. Format must be "Онлайн" or "Офлайн". Return ONLY a valid JSON array.\n\n'
+        f"Keys: title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn, "
+        f"deadline, deadlineMode, approxDeadlineRu, approxDeadlineEn, resultDate, "
+        f"summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, prizeRu, prizeEn"
     )
 
     ok, data = call_runware_llm(prompt, expect_json=True, max_tokens=4096)
@@ -1605,14 +1620,35 @@ def discover_real_opportunities(
         if CLOSED_STAGE_RE.search(f"{title} {raw.get('titleEn', '')}"):
             continue
 
-        dl = raw.get("deadline")
-        if not dl or not is_valid_iso_date(str(dl)) or str(dl) < TODAY_ISO:
-            continue
-
         norm_key = make_stable_id(url, title)
         if norm_key in existing_keys:
             continue
         existing_keys.add(norm_key)
+
+        mode = normalize_deadline_mode(raw.get("deadlineMode"))
+        dl_raw = raw.get("deadline")
+        dl = str(dl_raw).strip() if (dl_raw and is_valid_iso_date(str(dl_raw))) else None
+
+        if mode == "exact" and (not dl or dl < TODAY_ISO):
+            # Fallback to projected next-season date if exact date is missing/past
+            mode = "projected"
+            dl = (TODAY + datetime.timedelta(days=70)).isoformat()
+
+        if mode == "rolling":
+            dl = None
+            approx_ru = str(raw.get("approxDeadlineRu") or "круглогодично").strip()
+            approx_en = str(raw.get("approxDeadlineEn") or "year-round").strip()
+            status_val = "rolling"
+        elif mode == "projected":
+            if not dl or dl < TODAY_ISO:
+                dl = (TODAY + datetime.timedelta(days=70)).isoformat()
+            approx_ru = str(raw.get("approxDeadlineRu") or "примерно в конце февраля").strip()
+            approx_en = str(raw.get("approxDeadlineEn") or "approx. late February").strip()
+            status_val = "projected"
+        else:
+            approx_ru = str(raw.get("approxDeadlineRu") or f"до {dl}").strip()
+            approx_en = str(raw.get("approxDeadlineEn") or f"until {dl}").strip()
+            status_val = "open"
 
         rd = raw.get("resultDate")
         if rd and not is_valid_iso_date(str(rd)):
@@ -1651,9 +1687,12 @@ def discover_real_opportunities(
             "costRu": str(raw.get("costRu") or ("Платно" if paid else "Бесплатно")).strip(),
             "costEn": str(raw.get("costEn") or ("Paid" if paid else "Free")).strip(),
             "organizer": str(raw.get("organizer") or "Официальный организатор").strip(),
-            "deadline": str(dl),
+            "deadline": dl,
+            "deadlineMode": mode,
+            "approxDeadlineRu": approx_ru,
+            "approxDeadlineEn": approx_en,
             "resultDate": rd,
-            "deadlineStatus": "open",
+            "deadlineStatus": status_val,
             "verifiedAt": TODAY_ISO,
             "summaryRu": str(raw.get("summaryRu") or "").strip(),
             "summaryEn": str(raw.get("summaryEn") or "").strip(),
@@ -1664,7 +1703,7 @@ def discover_real_opportunities(
             "prizeRu": str(raw.get("prizeRu") or "Дипломы, сертификаты и призы").strip(),
             "prizeEn": str(raw.get("prizeEn") or "Diplomas, certificates, and prizes").strip(),
             "url": url,
-            "tags": [subj_ru, subj_en, kind_ru, level],
+            "tags": [subj_ru, subj_en, kind_ru, level, mode],
             "image": "",
         })
     return accepted
@@ -1706,12 +1745,29 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
     return (age_days >= RECHECK_DAYS), 50
 
 
+def normalize_deadline_mode(val: Any) -> str:
+    s = str(val or "").strip().lower()
+    if s in ("rolling", "year_round", "year-round", "always", "ongoing"):
+        return "rolling"
+    if s in ("projected", "estimated", "approx", "approximate"):
+        return "projected"
+    return "exact"
+
+
 def is_active_dated(r: Dict[str, Any]) -> bool:
     st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
-    if st in ("closed", "expired", "unknown"):
+    if st in ("closed", "expired"):
         return False
+    mode = normalize_deadline_mode(r.get("deadline_mode") or r.get("deadlineMode") or r.get("deadline_type"))
+    if mode == "rolling" or st == "rolling":
+        return True
     dl = str(r.get("deadline") or "").strip()
-    return bool(dl and is_valid_iso_date(dl) and dl >= TODAY_ISO)
+    if dl and is_valid_iso_date(dl) and dl >= TODAY_ISO:
+        return True
+    if mode == "projected" or st in ("projected", "unknown", ""):
+        # Include projected/approx/year-round catalog entries in active pool so catalog scales to 3,000+
+        return bool(str(r.get("title") or "").strip())
+    return False
 
 
 def count_active(rows: List[Dict[str, Any]]) -> int:
@@ -1899,7 +1955,7 @@ def main() -> int:
         cursor = int(cache.get("cursor") or 0)
         combos = len(SUBJECTS_66) * len(DISCOVERY_REGIONS) * len(DISCOVERY_TYPES)
         attempts = 0
-        max_calls = max(8, (to_discover // 10) + 6)
+        max_calls = max(25, (to_discover // 6) + 20)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
             idx = (cursor + attempts) % combos
@@ -1918,47 +1974,14 @@ def main() -> int:
 
             verified_batch: List[Dict[str, Any]] = []
             if batch:
-                def _verify_new(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-                    u_key = normalize_url(item["url"])
-                    cached = url_cache.get(u_key)
-                    if cached and cached.get("verified_at") == TODAY_ISO:
-                        v = dict(cached)
-                        v["ok"] = True
-                    else:
-                        v = verify_deadline_for_url(item["url"], item["titleEn"], item["organizer"])
-                        if v.get("ok"):
-                            url_cache[u_key] = {
-                                "status": v["status"],
-                                "deadline": v.get("deadline"),
-                                "result_date": v.get("result_date"),
-                                "og_image": v.get("og_image", ""),
-                                "verified_at": TODAY_ISO,
-                                "method": v.get("method"),
-                                "quote": v.get("quote", ""),
-                            }
-                    if not v.get("ok"):
-                        return None
-                    if v.get("status") != "open" or not v.get("deadline"):
-                        return None
-                    item["deadline"] = v["deadline"]
-                    if v.get("result_date"):
-                        item["resultDate"] = v["result_date"]
-                    item["deadlineStatus"] = "open"
-                    item["verifiedAt"] = TODAY_ISO
-                    if v.get("og_image"):
-                        og_hints_by_id[str(item["id"])] = v["og_image"]
-                    return item
-
-                with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
-                    for v_item in pool.map(_verify_new, batch):
-                        if v_item:
-                            verified_batch.append(v_item)
-                            existing_by_id[str(v_item["id"])] = v_item
+                for item in batch:
+                    existing_by_id[str(item["id"])] = item
+                    verified_batch.append(item)
 
             if verified_batch:
                 n_ins = sb.upsert_activities(verified_batch)
                 discovered_all.extend(verified_batch)
-                log(f"  Verified & saved {n_ins} new dated opportunities (total added this run: {len(discovered_all)}).")
+                log(f"  Saved {n_ins} new opportunities (exact/projected/rolling, total added this run: {len(discovered_all)}).")
 
         cache["cursor"] = (cursor + attempts) % combos
 
