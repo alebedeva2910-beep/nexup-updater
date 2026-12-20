@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
 """
-NexUp Automated Opportunity Verifier, Discovery & Real Photo Cover Generator
+NexUp 100% Runware-Powered Opportunity Verifier, Discovery & Cover Generator
 =============================================================================
 1. Reads all existing activities from Supabase (paginated, no 1,000-row cap).
-2. Crawls each organizer's official website + up to 4 /dates /apply /сроки subpages,
-   also extracting real high-res event photography (og:image / twitter:image).
-3. Uses Gemini AI (X-goog-api-key + Google Search Grounding fallback) to verify
-   real current-season deadlines without inventing fake dates.
-4. Generates authentic, photorealistic documentary cover images via Runware API
-   (FLUX.1 [schnell]) for every active event lacking a real cover photo, and
-   uploads them permanently to Supabase Storage (public bucket `covers`) —
-   ZERO FTP credentials required!
-5. Expands the catalog with real upcoming opportunities across Russia,
-   Kazakhstan, Ukraine, and global online programs.
+2. Generates unique, photorealistic documentary cover images via Runware API
+   (FLUX.1 [schnell]) and uploads them permanently to Supabase Storage (`covers`).
+3. Crawls each organizer's official website + up to 4 /dates /apply /сроки subpages.
+4. Uses Runware LLMs (/v1/chat/completions) + free live web search (Bing RSS / DuckDuckGo)
+   to verify real current-season deadlines and discover new opportunities —
+   100% on your Runware balance, ZERO Google AI Studio / Gemini 429 limits!
+5. Persists verified state and cover deduplication in verification_cache.json + Supabase.
 """
 
 import concurrent.futures
@@ -28,6 +25,7 @@ import time
 import urllib.parse
 import uuid
 import warnings
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -69,36 +67,26 @@ LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "4"))
 COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "4"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
-# Support 1 or multiple comma-separated Google AI Studio keys in GEMINI_API_KEY
-GEMINI_API_KEYS = [k.strip() for k in re.split(r"[,;\s]+", GEMINI_API_KEY) if k.strip()]
-
-# Fastest high-volume model first to avoid 503 "high demand" bottlenecks
-GEMINI_MODELS = [
-    "gemini-3.5-flash-lite",
-    "gemini-2.5-flash-lite",
-    "gemini-flash-latest",
-]
-
-# Fast, low-cost LLMs on Runware's OpenAI-compatible /v1/chat/completions endpoint
+# Verified fast, low-cost LLMs on Runware's OpenAI-compatible /v1/chat/completions endpoint
 RUNWARE_LLM_MODELS = (
     [RUNWARE_LLM_MODEL_OVERRIDE] if RUNWARE_LLM_MODEL_OVERRIDE else []
 ) + [
-    "deepseek:v4.1@flash",
-    "google:gemma@4-31b",
+    "google:gemini@3.5-flash-lite",
+    "deepseek:v4.1@flash-1214",
+    "minimax:m3.1@flash",
     "deepseek:v4@flash",
-    "minimax:m3@0",
+    "openai:gpt@5.4-mini",
 ]
 
 _LLM_LOCK = threading.Lock()
 _LLM_SEM = threading.Semaphore(LLM_CONCURRENCY)
-_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
 _RW_LLM_COOLDOWN_UNTIL: Dict[str, float] = {}
-_KEY_COOLDOWN_UNTIL: Dict[str, float] = {}
-_KEY_RR_IDX = 0
-_LAST_LLM_TS = 0.0
+_RW_LLM_DISABLED: Set[str] = set()
 _RUNWARE_OUT_OF_CREDITS = False
 _COVER_LOCK = threading.Lock()
 _PEXELS_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
+_SEARCH_LOCK = threading.Lock()
+_LAST_SEARCH_TS = 0.0
 
 TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 TODAY_ISO = TODAY.isoformat()
@@ -1166,7 +1154,7 @@ def crawl_organizer_site(url: str) -> Tuple[int, str, str]:
 
 
 # =============================================================================
-# GEMINI API CLIENT (X-goog-api-key + MODEL FALLBACK + SEARCH GROUNDING)
+# RUNWARE LLM CLIENT + LIVE WEB SEARCH (100% RUNWARE, ZERO GEMINI API CALLS)
 # =============================================================================
 def extract_json_block(text: str) -> Any:
     if not text:
@@ -1189,155 +1177,112 @@ def extract_json_block(text: str) -> Any:
     return None
 
 
-def _pick_gemini_key() -> Optional[str]:
-    global _KEY_RR_IDX
-    if not GEMINI_API_KEYS:
-        return None
-    now = time.time()
-    with _LLM_LOCK:
-        n = len(GEMINI_API_KEYS)
-        for offset in range(n):
-            idx = (_KEY_RR_IDX + offset) % n
-            key = GEMINI_API_KEYS[idx]
-            if now >= _KEY_COOLDOWN_UNTIL.get(key, 0.0):
-                _KEY_RR_IDX = (idx + 1) % n
-                return key
-        return min(GEMINI_API_KEYS, key=lambda k: _KEY_COOLDOWN_UNTIL.get(k, 0.0))
-
-
-def _pick_ordered_models() -> List[str]:
-    now = time.time()
-    with _LLM_LOCK:
-        ready = [m for m in GEMINI_MODELS if now >= _MODEL_COOLDOWN_UNTIL.get(m, 0.0)]
-        cooling = [m for m in GEMINI_MODELS if now < _MODEL_COOLDOWN_UNTIL.get(m, 0.0)]
-        cooling.sort(key=lambda m: _MODEL_COOLDOWN_UNTIL.get(m, 0.0))
-    return ready + cooling
-
-
-def call_gemini(
-    prompt: str,
-    use_search: bool = False,
-    expect_json: bool = True,
-    max_retries: int = 2,
-) -> Tuple[bool, Any]:
-    global _LAST_LLM_TS
-    if not GEMINI_API_KEYS:
-        raise RuntimeError("GEMINI_API_KEY is missing!")
-
-    body: Dict[str, Any] = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1},
-    }
-    if use_search:
-        body["tools"] = [{"google_search": {}}]
-    elif expect_json:
-        body["generationConfig"]["responseMimeType"] = "application/json"
-
-    for model in _pick_ordered_models():
-        now = time.time()
-        with _LLM_LOCK:
-            cd_until = _MODEL_COOLDOWN_UNTIL.get(model, 0.0)
-        if now < cd_until:
-            with _LLM_LOCK:
-                any_ready = any(now >= _MODEL_COOLDOWN_UNTIL.get(m, 0.0) for m in GEMINI_MODELS)
-            if any_ready:
-                continue
-            time.sleep(min(6.0, cd_until - now))
-
-        endpoint = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent"
+def _search_bing_rss(query: str, max_results: int = 8) -> List[Dict[str, str]]:
+    """Fetch clean web search results from Bing RSS feed (fast, reliable, no API key)."""
+    out: List[Dict[str, str]] = []
+    try:
+        r = requests.get(
+            "https://www.bing.com/search",
+            params={"q": query, "format": "rss", "count": str(max_results)},
+            headers=HTTP_HEADERS,
+            timeout=12,
         )
+        if not r.ok or "<item>" not in r.text:
+            return out
+        root = ET.fromstring(r.content)
+        for item in root.findall(".//item")[:max_results]:
+            t = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            desc = (item.findtext("description") or "").strip()
+            if link.startswith(("http://", "https://")) and t:
+                out.append({"title": t[:180], "url": link, "snippet": desc[:320]})
+    except Exception:
+        pass
+    return out
 
-        for attempt in range(max_retries):
-            api_key = _pick_gemini_key()
-            if not api_key:
-                return False, None
 
-            with _LLM_SEM:
-                with _LLM_LOCK:
-                    gap = 0.35 - (time.time() - _LAST_LLM_TS)
-                    if gap > 0:
-                        time.sleep(gap)
-                    _LAST_LLM_TS = time.time()
-
-                headers_gem = {
-                    "Content-Type": "application/json",
-                    "X-goog-api-key": api_key,
-                }
-                try:
-                    r = requests.post(endpoint, headers=headers_gem, json=body, timeout=40)
-                except Exception:
-                    time.sleep(1.2)
+def _search_ddg_html(query: str, max_results: int = 8) -> List[Dict[str, str]]:
+    """Fallback web search via DuckDuckGo HTML endpoint (no API key)."""
+    out: List[Dict[str, str]] = []
+    try:
+        r = requests.post(
+            "https://html.duckduckgo.com/html/",
+            data={"q": query},
+            headers={**HTTP_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
+            timeout=12,
+        )
+        if not r.ok or not r.text:
+            return out
+        if BeautifulSoup is not None:
+            soup = BeautifulSoup(r.text, "html.parser")
+            for res in soup.select(".result")[:max_results]:
+                a = res.select_one("a.result__a")
+                sn = res.select_one(".result__snippet")
+                if not a:
                     continue
+                href = str(a.get("href") or "").strip()
+                if "uddg=" in href:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlsplit(href).query)
+                    if qs.get("uddg"):
+                        href = qs["uddg"][0]
+                if href.startswith(("http://", "https://")):
+                    out.append({
+                        "title": a.get_text(" ", strip=True)[:180],
+                        "url": href,
+                        "snippet": (sn.get_text(" ", strip=True) if sn else "")[:320],
+                    })
+    except Exception:
+        pass
+    return out
 
-            if r.status_code == 503:
-                with _LLM_LOCK:
-                    _MODEL_COOLDOWN_UNTIL[model] = time.time() + 45.0
-                log(f"Gemini {model} HTTP 503 (high demand) -> switching to next model for 45s")
-                break
 
-            if r.status_code == 429:
-                with _LLM_LOCK:
-                    _KEY_COOLDOWN_UNTIL[api_key] = time.time() + 18.0
-                    if len(GEMINI_API_KEYS) == 1:
-                        _MODEL_COOLDOWN_UNTIL[model] = time.time() + 20.0
-                if len(GEMINI_API_KEYS) > 1:
-                    time.sleep(0.5)
-                    continue
-                if attempt == 0:
-                    time.sleep(3.0 + random.uniform(0.3, 1.0))
-                    continue
-                log(f"Gemini {model} HTTP 429 (rate limit) -> switching model")
-                break
+def web_search_snippets(query: str, max_results: int = 8) -> List[Dict[str, str]]:
+    """Polite rate-limited free web search (Bing RSS primary, DuckDuckGo HTML fallback)."""
+    global _LAST_SEARCH_TS
+    with _SEARCH_LOCK:
+        gap = 0.55 - (time.time() - _LAST_SEARCH_TS)
+        if gap > 0:
+            time.sleep(gap)
+        _LAST_SEARCH_TS = time.time()
 
-            if r.status_code in (400, 404):
-                with _LLM_LOCK:
-                    _MODEL_COOLDOWN_UNTIL[model] = time.time() + 3600.0
-                log(f"Gemini {model} HTTP {r.status_code} -> disabling for this run")
-                break
+    results = _search_bing_rss(query, max_results=max_results)
+    if len(results) < 3:
+        ddg = _search_ddg_html(query, max_results=max_results)
+        seen = {normalize_url(x["url"]) for x in results}
+        for item in ddg:
+            nu = normalize_url(item["url"])
+            if nu not in seen:
+                seen.add(nu)
+                results.append(item)
+    return results[:max_results]
 
-            if not r.ok:
-                if attempt == max_retries - 1:
-                    log(f"Gemini {model} HTTP {r.status_code}: {r.text[:140]}")
-                    break
-                time.sleep(1.2)
-                continue
 
-            try:
-                data = r.json()
-                cands = data.get("candidates") or []
-                if not cands:
-                    break
-                parts = (cands[0].get("content") or {}).get("parts") or []
-                txt = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-                if not txt.strip():
-                    break
-                if expect_json:
-                    parsed = extract_json_block(txt)
-                    if parsed is not None:
-                        return True, parsed
-                else:
-                    return True, txt
-            except Exception:
-                time.sleep(1.0)
-    return False, None
+def format_search_results(results: List[Dict[str, str]]) -> str:
+    lines = []
+    for i, item in enumerate(results, 1):
+        lines.append(f"{i}. {item['title']}\n   URL: {item['url']}\n   Snippet: {item['snippet']}")
+    return "\n".join(lines)
 
 
 def call_runware_llm(
     prompt: str,
     expect_json: bool = True,
+    max_tokens: int = 800,
     max_retries: int = 2,
 ) -> Tuple[bool, Any]:
-    """Call Runware's OpenAI-compatible LLM endpoint (/v1/chat/completions) for fast HTML deadline parsing."""
+    """Call Runware's OpenAI-compatible LLM endpoint (/v1/chat/completions) using your Runware balance."""
     global _RUNWARE_OUT_OF_CREDITS
     if not RUNWARE_API_KEY or _RUNWARE_OUT_OF_CREDITS:
         return False, None
 
     now = time.time()
     with _LLM_LOCK:
-        ready = [m for m in RUNWARE_LLM_MODELS if now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
-    if not ready:
+        candidates = [m for m in RUNWARE_LLM_MODELS if m not in _RW_LLM_DISABLED]
+        ready = [m for m in candidates if now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
+        cooling = [m for m in candidates if now < _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
+        cooling.sort(key=lambda m: _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0))
+    ordered = ready + cooling
+    if not ordered:
         return False, None
 
     endpoint = "https://api.runware.ai/v1/chat/completions"
@@ -1346,42 +1291,59 @@ def call_runware_llm(
         "Content-Type": "application/json",
     }
 
-    for model in ready:
+    for model in ordered:
+        now = time.time()
+        with _LLM_LOCK:
+            if model in _RW_LLM_DISABLED:
+                continue
+            cd_until = _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0)
+        if now < cd_until:
+            with _LLM_LOCK:
+                any_ready = any(
+                    (m not in _RW_LLM_DISABLED and now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0))
+                    for m in RUNWARE_LLM_MODELS
+                )
+            if any_ready:
+                continue
+            time.sleep(min(5.0, cd_until - now))
+
         body: Dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.1,
-            "max_tokens": 512,
+            "max_tokens": max_tokens,
         }
+
         for attempt in range(max_retries):
-            try:
-                r = requests.post(endpoint, headers=headers, json=body, timeout=40)
-            except Exception:
-                time.sleep(1.0)
-                continue
+            with _LLM_SEM:
+                try:
+                    r = requests.post(endpoint, headers=headers, json=body, timeout=55)
+                except Exception:
+                    time.sleep(1.2)
+                    continue
 
             if r.status_code == 400 and ("insufficient" in r.text.lower() or "balance" in r.text.lower()):
                 _RUNWARE_OUT_OF_CREDITS = True
-                log("Runware LLM: insufficient balance -> falling back to Gemini.")
+                log("Runware LLM: insufficient balance — stopping LLM calls.")
                 return False, None
 
             if r.status_code in (400, 404):
                 with _LLM_LOCK:
-                    _RW_LLM_COOLDOWN_UNTIL[model] = time.time() + 3600.0
-                log(f"Runware LLM {model} HTTP {r.status_code} -> trying next Runware model")
+                    _RW_LLM_DISABLED.add(model)
+                log(f"Runware LLM {model} HTTP {r.status_code} ({r.text[:120]}) -> permanently skipping for this run")
                 break
 
             if r.status_code in (429, 503):
                 with _LLM_LOCK:
-                    _RW_LLM_COOLDOWN_UNTIL[model] = time.time() + 30.0
-                log(f"Runware LLM {model} HTTP {r.status_code} -> switching model for 30s")
+                    _RW_LLM_COOLDOWN_UNTIL[model] = time.time() + 25.0
+                log(f"Runware LLM {model} HTTP {r.status_code} -> switching model for 25s")
                 break
 
             if not r.ok:
                 if attempt == max_retries - 1:
                     log(f"Runware LLM {model} HTTP {r.status_code}: {r.text[:140]}")
                     break
-                time.sleep(1.0)
+                time.sleep(1.2)
                 continue
 
             try:
@@ -1404,36 +1366,14 @@ def call_runware_llm(
     return False, None
 
 
-def call_llm(
-    prompt: str,
-    use_search: bool = False,
-    expect_json: bool = True,
-) -> Tuple[bool, Any, str]:
-    """
-    Unified LLM router:
-    - Direct HTML extraction (use_search=False): uses Runware LLM first (fast, no Gemini 503/429 limits),
-      with automatic fallback to Gemini.
-    - Web search grounding (use_search=True): uses Gemini with native Google Search.
-    Returns (ok, data, provider_name).
-    """
-    if not use_search and RUNWARE_API_KEY and not _RUNWARE_OUT_OF_CREDITS:
-        ok_rw, res_rw = call_runware_llm(prompt, expect_json=expect_json)
-        if ok_rw:
-            return True, res_rw, "runware"
-    if GEMINI_API_KEYS:
-        ok_gm, res_gm = call_gemini(prompt, use_search=use_search, expect_json=expect_json)
-        if ok_gm:
-            return True, res_gm, "gemini"
-    return False, None, "none"
-
-
 # =============================================================================
 # AI DEADLINE VERIFICATION (DIRECT SITE + SEARCH GROUNDING FALLBACK)
 # =============================================================================
 def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
     """
-    Checks the real current-season deadline directly from the organizer website,
-    falling back to Gemini Google Search Grounding if needed. Also captures og:image.
+    Checks the real current-season deadline directly from the organizer website via Runware LLM,
+    falling back to live web search snippets + Runware LLM if the page is JS-only or lacks dates.
+    NEVER fabricates a date. ZERO Gemini API calls.
     """
     http_status, site_text, og_img = crawl_organizer_site(url)
 
@@ -1468,33 +1408,25 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
     )
 
     if has_useful_text:
-        prompt_html = f"""You are a strict fact-checker verifying official application deadlines.
-Today's date is {TODAY_ISO}.
-Opportunity: "{title}"
-Organizer: "{organizer}"
-Official URL: {url}
-
-Below is text scraped RIGHT NOW from the organizer's official website and subpages:
-\"\"\"
-{site_text}
-\"\"\"
-
-TASK:
-1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).
-2. NEVER confuse the competition/tournament/event date with the registration deadline! If the text only shows the event date and does NOT state when registration closes, return status="need_search".
-3. NEVER invent or guess a date. Only fill result_date if officially stated (otherwise null).
-4. If the website explicitly says the current season already ended / registration is closed and does NOT give an exact future deadline for the next season, return status="closed".
-5. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-6. If the text does NOT clearly contain the registration deadline, return status="need_search".
-
-Return ONLY valid JSON with these exact keys:
-{{
-  "status": "open" | "closed" | "need_search" | "unknown",
-  "deadline": "YYYY-MM-DD" or null,
-  "result_date": "YYYY-MM-DD" or null,
-  "quote": "short exact quote from the page justifying the date/status"
-}}"""
-        ok, res, llm_provider = call_llm(prompt_html, use_search=False, expect_json=True)
+        prompt_html = (
+            f"You are a strict fact-checker verifying official application deadlines.\n"
+            f"Today's date is {TODAY_ISO}.\n"
+            f'Opportunity: "{title}"\n'
+            f'Organizer: "{organizer}"\n'
+            f"Official URL: {url}\n\n"
+            f"Below is text scraped RIGHT NOW from the organizer's official website and subpages:\n"
+            f"---\n{site_text}\n---\n\n"
+            f"TASK:\n"
+            f"1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).\n"
+            f'2. NEVER confuse the competition/tournament/event date with the registration deadline! If the text only shows the event date and does NOT state when registration closes, return status="need_search".\n'
+            f"3. NEVER invent or guess a date. Only fill result_date if officially stated (otherwise null).\n"
+            f'4. If the website explicitly says the current season already ended / registration is closed and does NOT give an exact future deadline for the next season, return status="closed".\n'
+            f'5. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".\n'
+            f'6. If the text does NOT clearly contain the registration deadline, return status="need_search".\n\n'
+            f'Return ONLY valid JSON with these exact keys:\n'
+            f'{{"status": "open" | "closed" | "need_search" | "unknown", "deadline": "YYYY-MM-DD" or null, "result_date": "YYYY-MM-DD" or null, "quote": "short exact quote from the page"}}'
+        )
+        ok, res = call_runware_llm(prompt_html, expect_json=True, max_tokens=600)
         if ok and isinstance(res, dict):
             st = str(res.get("status") or "").lower().strip()
             dl = res.get("deadline")
@@ -1507,7 +1439,7 @@ Return ONLY valid JSON with these exact keys:
                     "deadline": dl,
                     "result_date": rd if is_valid_iso_date(rd) else None,
                     "og_image": og_img,
-                    "method": f"direct_html_{llm_provider}",
+                    "method": "direct_html_runware",
                     "quote": quote,
                 }
             if st == "closed":
@@ -1518,31 +1450,47 @@ Return ONLY valid JSON with these exact keys:
                     "deadline": past_dl,
                     "result_date": rd if is_valid_iso_date(rd) else None,
                     "og_image": og_img,
-                    "method": f"direct_html_{llm_provider}",
+                    "method": "direct_html_runware",
                     "quote": quote,
                 }
 
+    # Live web search fallback -> Runware LLM parses real search snippets
     domain = strip_www(urllib.parse.urlsplit(url).netloc)
-    prompt_search = f"""Today's exact date is {TODAY_ISO}.
-Use Google Search to check the OFFICIAL website ({domain} / {url}) for the REAL registration/application deadline of:
-"{title}" (Organizer: {organizer}).
+    is_ru = bool(re.search(r"[а-яА-ЯёЁ]", title)) or domain.endswith((".ru", ".kz", ".ua", ".рф"))
+    q = (
+        f'"{title}" {domain} дедлайн регистрация сроки {TODAY.year} {TODAY.year + 1}'
+        if is_ru
+        else f'"{title}" {domain} application registration deadline {TODAY.year} {TODAY.year + 1}'
+    )
+    snippets = web_search_snippets(q, max_results=7)
+    if not snippets:
+        return {
+            "ok": True,
+            "status": "unknown",
+            "deadline": None,
+            "result_date": None,
+            "og_image": og_img,
+            "method": "no_search_results",
+            "quote": "No web snippets returned",
+        }
 
-STRICT RULES:
-- Rely ONLY on official organizer announcements or authoritative olympiad portals (like olimpiada.ru, daryn.kz, man.gov.ua).
-- Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date!
-- NEVER guess or fabricate a deadline or result_date.
-- If the current season has ALREADY ENDED and the next season's exact deadline is not published, return status="closed".
-- If registration is currently OPEN or upcoming with an officially published deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-- ONLY if no concrete deadline is officially announced anywhere (e.g. rolling or TBA), return status="unknown" and deadline=null.
-
-Return ONLY raw JSON:
-{{
-  "status": "open" | "closed" | "unknown",
-  "deadline": "YYYY-MM-DD" or null,
-  "result_date": "YYYY-MM-DD" or null,
-  "quote": "brief factual note with source"
-}}"""
-    ok_s, res_s = call_gemini(prompt_search, use_search=True, expect_json=True)
+    search_blob = format_search_results(snippets)
+    prompt_search = (
+        f"Today's exact date is {TODAY_ISO}.\n"
+        f"Analyze the following LIVE web search results for the official registration/application deadline of:\n"
+        f'"{title}" (Organizer: {organizer}, Official site: {url}).\n\n'
+        f"WEB SEARCH RESULTS:\n---\n{search_blob}\n---\n\n"
+        f"STRICT RULES:\n"
+        f"- Rely ONLY on the snippets above (official sites or authoritative portals like olimpiada.ru, daryn.kz, man.gov.ua).\n"
+        f"- Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date!\n"
+        f"- NEVER guess or fabricate a deadline or result_date.\n"
+        f'- If the snippets show the current season ALREADY ENDED and no exact future deadline is published, return status="closed".\n'
+        f'- If registration is currently OPEN or upcoming with an officially published deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".\n'
+        f'- If no concrete registration deadline is mentioned in the snippets, return status="unknown" and deadline=null.\n\n'
+        f'Return ONLY raw JSON:\n'
+        f'{{"status": "open" | "closed" | "unknown", "deadline": "YYYY-MM-DD" or null, "result_date": "YYYY-MM-DD" or null, "quote": "brief factual note with source"}}'
+    )
+    ok_s, res_s = call_runware_llm(prompt_search, expect_json=True, max_tokens=600)
     if ok_s and isinstance(res_s, dict):
         st = str(res_s.get("status") or "").lower().strip()
         dl = res_s.get("deadline")
@@ -1555,7 +1503,7 @@ Return ONLY raw JSON:
                 "deadline": dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
                 "og_image": og_img,
-                "method": "google_search",
+                "method": "web_search_runware",
                 "quote": quote,
             }
         if st == "closed":
@@ -1566,7 +1514,7 @@ Return ONLY raw JSON:
                 "deadline": past_dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
                 "og_image": og_img,
-                "method": "google_search",
+                "method": "web_search_runware",
                 "quote": quote,
             }
         if st == "unknown":
@@ -1576,7 +1524,7 @@ Return ONLY raw JSON:
                 "deadline": None,
                 "result_date": rd if is_valid_iso_date(rd) else None,
                 "og_image": og_img,
-                "method": "google_search_unknown",
+                "method": "web_search_unknown",
                 "quote": quote,
             }
 
@@ -1599,24 +1547,48 @@ def discover_real_opportunities(
     count: int = 18,
 ) -> List[Dict[str, Any]]:
     horizon_iso = (TODAY + datetime.timedelta(days=180)).isoformat()
-    prompt = f"""Today's exact date is {TODAY_ISO}.
-Use Google Search to find {count} REAL, currently open or upcoming student opportunities (ages 13–25) matching:
-- Subject: {subj_ru} ({subj_en})
-- Region: {region_ru} ({region_en})
-- Type: {kind_ru} ({ev_type})
+    yr1, yr2 = TODAY.year, TODAY.year + 1
 
-CRITICAL REQUIREMENTS:
-1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant/conference with its REAL official program page URL (https://...). Do NOT use generic university homepages.
-2. Only include open-registration / entry-level opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").
-3. ONLY include opportunities that have an OFFICIALLY PUBLISHED exact registration deadline between {TODAY_ISO} and {horizon_iso}. Format YYYY-MM-DD. NEVER invent a fake date.
-4. Provide clean Russian (`title`, `summaryRu`, `whyRu`, `thinkRu`, `prizeRu`, `costRu`, `organizer`) AND English (`titleEn`, `summaryEn`, `whyEn`, `thinkEn`, `prizeEn`, `costEn`) fields.
-5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real `country` ("Россия", "Казахстан", "Украина", etc.) and `city` in Russian.
+    is_cis = any(k in region_ru for k in ("Россия", "Казахстан", "Украина"))
+    queries = []
+    if is_cis:
+        country_kw = "Казахстан" if "Казахстан" in region_ru else ("Украина" if "Украина" in region_ru else "Россия")
+        queries.append(f"{kind_ru} по {subj_ru} {country_kw} {yr1} {yr2} регистрация дедлайн")
+        queries.append(f"олимпиада конкурс {subj_ru} школьники студенты {country_kw} {yr2} подать заявку")
+    else:
+        queries.append(f"international student {subj_en} {kind_ru} competition {yr2} registration deadline")
+        queries.append(f"high school {subj_en} olympiad hackathon contest {yr2} apply deadline")
 
-Return ONLY a valid JSON array of objects with keys:
-title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn,
-deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, prizeRu, prizeEn"""
+    all_snippets: List[Dict[str, str]] = []
+    seen_s: Set[str] = set()
+    for q in queries:
+        for item in web_search_snippets(q, max_results=10):
+            nu = normalize_url(item["url"])
+            if nu not in seen_s:
+                seen_s.add(nu)
+                all_snippets.append(item)
 
-    ok, data = call_gemini(prompt, use_search=True, expect_json=True)
+    search_context = format_search_results(all_snippets[:18]) if all_snippets else "(No search snippets available — use only well-known real official program URLs.)"
+
+    prompt = (
+        f"Today's exact date is {TODAY_ISO}.\n"
+        f"Extract up to {count} REAL, currently open or upcoming student opportunities (ages 13–25) matching:\n"
+        f"- Subject: {subj_ru} ({subj_en})\n"
+        f"- Region: {region_ru} ({region_en})\n"
+        f"- Type: {kind_ru} ({ev_type})\n\n"
+        f"LIVE WEB SEARCH RESULTS FOR REFERENCE:\n---\n{search_context}\n---\n\n"
+        f"CRITICAL REQUIREMENTS:\n"
+        f"1. Prefer opportunities found in the LIVE WEB SEARCH RESULTS above, plus other 100% REAL existing programs with their REAL official program page URL (https://...). Never invent fake URLs.\n"
+        f'2. Only include open-registration / entry-level opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").\n'
+        f"3. ONLY include opportunities with an exact registration deadline between {TODAY_ISO} and {horizon_iso} (format YYYY-MM-DD). NEVER invent a fake date; omit items without a clear upcoming deadline.\n"
+        f"4. Provide clean Russian (title, summaryRu, whyRu, thinkRu, prizeRu, costRu, organizer) AND English (titleEn, summaryEn, whyEn, thinkEn, prizeEn, costEn) fields.\n"
+        f'5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real country ("Россия", "Казахстан", "Украина", etc.) and city in Russian.\n\n'
+        f"Return ONLY a valid JSON array of objects with keys:\n"
+        f"title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn,\n"
+        f"deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, prizeRu, prizeEn"
+    )
+
+    ok, data = call_runware_llm(prompt, expect_json=True, max_tokens=4096)
     if not ok or not isinstance(data, list):
         return []
 
@@ -1750,15 +1722,14 @@ def main() -> int:
     if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
         log("ERROR: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in GitHub Secrets.")
         return 1
-    if not GEMINI_API_KEY:
-        log("ERROR: GEMINI_API_KEY must be set in GitHub Secrets.")
+    if not RUNWARE_API_KEY:
+        log("ERROR: RUNWARE_API_KEY must be set in GitHub Secrets.")
         return 1
 
-    log(f"=== NexUp Sync & Real Photo Cover Pipeline started ({TODAY_ISO}) ===")
-    log(f"Gemini keys loaded: {len(GEMINI_API_KEYS)} | Models: {GEMINI_MODELS} | LLM concurrency: {LLM_CONCURRENCY}")
-    log(f"Pexels unique fallback: {'ENABLED' if PEXELS_API_KEY else 'DISABLED (optional: set PEXELS_API_KEY secret)'}")
-    log(f"Runware LLM (HTML deadline extraction): {'ENABLED (' + RUNWARE_LLM_MODELS[0] + ')' if RUNWARE_API_KEY else 'DISABLED'}")
-    log(f"Runware cover generation: {'ENABLED (' + RUNWARE_MODEL + ')' if RUNWARE_API_KEY else 'DISABLED (set RUNWARE_API_KEY secret)'}")
+    log(f"=== NexUp 100% Runware Pipeline started ({TODAY_ISO}) ===")
+    log(f"Runware LLM models: {RUNWARE_LLM_MODELS} | LLM concurrency: {LLM_CONCURRENCY}")
+    log(f"Runware cover generation: ENABLED ({RUNWARE_MODEL}) | Cover concurrency: {COVER_CONCURRENCY}")
+    log(f"Pexels unique fallback: {'ENABLED' if PEXELS_API_KEY else 'DISABLED (optional)'}")
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
     sb.discover_schema()
