@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-NexUp Automated Opportunity Verifier & Catalog Updater (update_activities.py)
+NexUp Automated Opportunity Verifier, Discovery & Real Photo Cover Generator
 =============================================================================
 1. Reads all existing activities from Supabase (paginated, no 1,000-row cap).
-2. Crawls each organizer's official website + up to 4 /dates /apply /сроки subpages.
-3. Uses Gemini AI (X-goog-api-key header + Google Search Grounding fallback)
-   to extract the REAL current-season deadline from the organizer's site.
-   - NEVER invents or guesses fake dates.
-   - Marks dead, 404, parked, and finished-season sites as closed.
-   - Only adds newly discovered cards that have a verified future deadline.
-4. Persists verified state in verification_cache.json + Supabase via UPSERT.
-5. Counts only dated active cards toward TARGET_ACTIVE_COUNT so the catalog
-   actively fills up with real upcoming deadlines (prioritizing 30–90 days).
+2. Crawls each organizer's official website + up to 4 /dates /apply /сроки subpages,
+   also extracting real high-res event photography (og:image / twitter:image).
+3. Uses Gemini AI (X-goog-api-key + Google Search Grounding fallback) to verify
+   real current-season deadlines without inventing fake dates.
+4. Generates authentic, photorealistic documentary cover images via Runware API
+   (FLUX.1 [schnell]) for every active event lacking a real cover photo, and
+   uploads them permanently to Supabase Storage (public bucket `covers`) —
+   ZERO FTP credentials required!
+5. Expands the catalog with real upcoming opportunities across Russia,
+   Kazakhstan, Ukraine, and global online programs.
 """
 
 import concurrent.futures
@@ -24,6 +25,7 @@ import re
 import sys
 import time
 import urllib.parse
+import uuid
 import warnings
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -41,6 +43,8 @@ warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 # CONFIGURATION (from GitHub Secrets / Environment Variables)
 # =============================================================================
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+RUNWARE_API_KEY = os.environ.get("RUNWARE_API_KEY", "").strip()
+RUNWARE_MODEL = os.environ.get("RUNWARE_MODEL", "runware:100@1").strip()
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_SERVICE_KEY = (
     os.environ.get("SUPABASE_SERVICE_KEY", "")
@@ -48,18 +52,22 @@ SUPABASE_SERVICE_KEY = (
     or os.environ.get("SUPABASE_KEY", "")
 ).strip()
 
+COVERS_BUCKET = os.environ.get("COVERS_BUCKET", "covers").strip()
 TARGET_ACTIVE_COUNT = int(os.environ.get("TARGET_ACTIVE_COUNT", "3000"))
-MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "350"))
+MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "180"))
 MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "240"))
+MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "150"))
 RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "7"))
 SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
+FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
 CONCURRENCY = int(os.environ.get("CONCURRENCY", "10"))
+COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
 GEMINI_MODELS = [
     "gemini-flash-latest",
-    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
 ]
 
@@ -109,6 +117,16 @@ CLOSED_STAGE_RE = re.compile(
     r"(муниципальн\w+\s+этап|региональн\w+\s+этап|заключител\w+\s+этап|"
     r"финальн\w+\s+этап|полуфинал|суперфинал|2[\-\s]?й\s+этап|3[\-\s]?й\s+этап|"
     r"municipal\s+stage|regional\s+stage|final\s+stage|semifinal)",
+    re.IGNORECASE,
+)
+
+BAD_IMAGE_URL_RE = re.compile(
+    r"(wikimedia\.org|wikipedia\.org|wp\.com/mshots|wordpress\.com|thum\.io|"
+    r"1x1|spacer|pixel|blank\.gif|mc\.yandex|doubleclick|googletagmanager|gravatar|"
+    r"cookie|consent|gdpr|spinner|loader|placeholder|"
+    r"apple-touch|site-icon|cropped-|favicon|logo|emblem|crest|seal|brand|symbol|"
+    r"avatar|badge|icon|default-og|og-logo|social-share|share-img|no-image|noimage|"
+    r"\.svg(\?|$)|\.ico(\?|$)|\.gif(\?|$))",
     re.IGNORECASE,
 )
 
@@ -181,13 +199,15 @@ SUBJECTS_66 = [
     ("Музыка", "Music", "Humanities"),
 ]
 
+# Rebalanced regions: strong focus on Russia, Kazakhstan, Ukraine + Global Online
 DISCOVERY_REGIONS = [
-    ("Россия", "Russia", "Национальный"),
-    ("США", "USA", "Международный"),
-    ("Европа и Великобритания", "Europe & UK", "Международный"),
-    ("Азия (Китай, Гонконг, Сингапур, Корея, Япония)", "Asia (China, Hong Kong, Singapore, Korea, Japan)", "Международный"),
-    ("Казахстан и СНГ", "Kazakhstan & CIS", "Национальный"),
-    ("Международный онлайн", "Global Online", "Международный"),
+    ("Россия", "Russia (National & University Olympiads, Hackathons, Grants)", "Национальный"),
+    ("Россия — Москва и Санкт-Петербург", "Russia (Moscow & Saint Petersburg Offline/Hybrid)", "Городской"),
+    ("Россия — регионы (Казань, Новосибирск, Екатеринбург, Сочи, Нижний Новгород)", "Russia (Regional Cities)", "Городской"),
+    ("Казахстан", "Kazakhstan (Astana, Almaty & National)", "Национальный"),
+    ("Украина", "Ukraine (Kyiv, Lviv & National)", "Национальный"),
+    ("Международный онлайн", "Global Online (Open Worldwide)", "Международный"),
+    ("США и Европа (международные)", "USA & Europe International Programs", "Международный"),
 ]
 
 DISCOVERY_TYPES = [
@@ -198,25 +218,44 @@ DISCOVERY_TYPES = [
     ("Программа", "Образовательные программы"),
 ]
 
-# Flagship real organizer seeds — deadlines are ALWAYS verified live by the script (never fake!)
+# Expanded Flagship Real Seeds (Russia, Kazakhstan, Ukraine & Global)
 FLAGSHIP_SEEDS = [
-    {"id": "act-global-1", "title": "Математический турнир Гарварда и MIT (HMMT)", "titleEn": "Harvard–MIT Mathematics Tournament (HMMT)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Кембридж (США)", "organizer": "Гарвардский университет и MIT", "url": "https://www.hmmt.co/"},
-    {"id": "act-global-2", "title": "Конкурс академических статей Гарварда (Harvard International Review)", "titleEn": "Harvard International Review Academic Writing Contest", "type": "Конкурс", "subject": "Научное письмо", "category": "Humanities", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Гарвардский университет", "url": "https://hir.harvard.edu/contest/"},
-    {"id": "act-global-5", "title": "Математический лагерь Стэнфордского университета (SUMaC)", "titleEn": "Stanford University Mathematics Camp (SUMaC)", "type": "Программа", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "Стэнфорд", "organizer": "Стэнфордский университет", "url": "https://sumac.spcs.stanford.edu/"},
+    {"id": "act-global-1", "title": "Математический турнир Гарварда и MIT (HMMT)", "titleEn": "Harvard-MIT Mathematics Tournament (HMMT)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Кембридж (США)", "organizer": "Гарвардский университет и MIT", "url": "https://www.hmmt.co/"},
+    {"id": "act-global-2", "title": "Конкурс академических статей Гарварда (Harvard International Review)", "titleEn": "Harvard International Review Academic Writing Contest", "type": "Конкурс", "subject": "Научное письмо", "category": "Humanities", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Гарвардский университет", "url": "https://hir.harvard.edu/contest/"},
+    {"id": "act-global-5", "title": "Математический лагерь Стэнфордского университета (SUMaC)", "titleEn": "Stanford University Mathematics Camp (SUMaC)", "type": "Программа", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Стэнфордский университет", "url": "https://sumac.spcs.stanford.edu/"},
     {"id": "act-global-8", "title": "Научно-исследовательский институт MIT (RSI)", "titleEn": "MIT Research Science Institute (RSI)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Кембридж (США)", "organizer": "MIT", "url": "https://www.cee.org/programs/research-science-institute"},
-    {"id": "act-global-9", "title": "Программа грантов MIT THINK", "titleEn": "MIT THINK Scholars Program", "type": "Конкурс", "subject": "Инженерия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "MIT", "url": "https://think.mit.edu/"},
+    {"id": "act-global-9", "title": "Программа грантов MIT THINK", "titleEn": "MIT THINK Scholars Program", "type": "Конкурс", "subject": "Инженерия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "MIT", "url": "https://think.mit.edu/"},
     {"id": "act-global-11", "title": "Международная программа Йельского университета (YYGS)", "titleEn": "Yale Young Global Scholars (YYGS)", "type": "Программа", "subject": "Междисциплинарное", "category": "Social Sciences", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Нью-Хейвен", "organizer": "Йельский университет", "url": "https://globalscholars.yale.edu/"},
-    {"id": "act-global-20", "title": "Международная онлайн-олимпиада по физике PhysicsBowl (США)", "titleEn": "AAPT PhysicsBowl International Competition", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Американская ассоциация преподавателей физики (AAPT)", "url": "https://www.aapt.org/Programs/PhysicsBowl/"},
-    {"id": "act-global-21", "title": "Международный конкурс научных видео Breakthrough Junior Challenge", "titleEn": "Breakthrough Junior Challenge", "type": "Конкурс", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Фонд премии Breakthrough Prize", "url": "https://breakthroughjuniorchallenge.org/"},
-    {"id": "act-global-22", "title": "Олимпиада по информатике США (USACO)", "titleEn": "USA Computing Olympiad (USACO)", "type": "Олимпиада", "subject": "Информатика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "USACO", "url": "https://usaco.org/"},
-    {"id": "act-global-23", "title": "Международный турнир по кибербезопасности picoCTF (Карнеги-Меллон)", "titleEn": "Carnegie Mellon University picoCTF", "type": "Хакатон", "subject": "Кибербезопасность", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Университет Карнеги-Меллон", "url": "https://picoctf.org/"},
-    {"id": "act-global-24", "title": "Международный космический хакатон NASA Space Apps", "titleEn": "NASA International Space Apps Challenge", "type": "Хакатон", "subject": "Астрономия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "NASA", "url": "https://www.spaceappschallenge.org/"},
-    {"id": "act-global-25", "title": "Международный конкурс эссе Института Джона Локка (Оксфорд)", "titleEn": "John Locke Institute Global Essay Prize", "type": "Конкурс", "subject": "Философия", "category": "Humanities", "level": "Международный", "format": "Онлайн", "country": "Великобритания", "city": "Оксфорд", "organizer": "Институт Джона Локка (Оксфорд)", "url": "https://www.johnlockeinstitute.com/essay-competition"},
-    {"id": "act-global-29", "title": "Эксперимент на ускорителе ЦЕРН для школьников (Beamline for Schools)", "titleEn": "CERN Beamline for Schools (BL4S)", "type": "Исследование", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "Швейцария", "city": "Женева", "organizer": "ЦЕРН (Женева)", "url": "https://beamlineforschools.cern/"},
-    {"id": "act-global-38", "title": "Международная олимпиада по климату ClimateScience", "titleEn": "ClimateScience Olympiad", "type": "Олимпиада", "subject": "Климатология", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "Великобритания", "city": "", "organizer": "ClimateScience", "url": "https://climatescience.org/olympiad"},
-    {"id": "act-global-53", "title": "Международный конкурс школьного предпринимательства Diamond Challenge", "titleEn": "Diamond Challenge Youth Entrepreneurship Competition", "type": "Конкурс", "subject": "Предпринимательство", "category": "Business", "level": "Международный", "format": "Онлайн", "country": "США", "city": "", "organizer": "Университет Делавэра", "url": "https://diamondchallenge.org/"},
+    {"id": "act-global-20", "title": "Международная онлайн-олимпиада по физике PhysicsBowl (США)", "titleEn": "AAPT PhysicsBowl International Competition", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "AAPT", "url": "https://www.aapt.org/Programs/PhysicsBowl/"},
+    {"id": "act-global-21", "title": "Международный конкурс научных видео Breakthrough Junior Challenge", "titleEn": "Breakthrough Junior Challenge", "type": "Конкурс", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Breakthrough Prize Foundation", "url": "https://breakthroughjuniorchallenge.org/"},
+    {"id": "act-global-22", "title": "Олимпиада по информатике США (USACO)", "titleEn": "USA Computing Olympiad (USACO)", "type": "Олимпиада", "subject": "Информатика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "USACO", "url": "https://usaco.org/"},
+    {"id": "act-global-23", "title": "Международный турнир по кибербезопасности picoCTF (Карнеги-Меллон)", "titleEn": "Carnegie Mellon University picoCTF", "type": "Хакатон", "subject": "Кибербезопасность", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Университет Карнеги-Меллон", "url": "https://picoctf.org/"},
+    {"id": "act-global-24", "title": "Международный космический хакатон NASA Space Apps", "titleEn": "NASA International Space Apps Challenge", "type": "Хакатон", "subject": "Астрономия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "NASA", "url": "https://www.spaceappschallenge.org/"},
+    {"id": "act-global-25", "title": "Международный конкурс эссе Института Джона Локка (Оксфорд)", "titleEn": "John Locke Institute Global Essay Prize", "type": "Конкурс", "subject": "Философия", "category": "Humanities", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "John Locke Institute", "url": "https://www.johnlockeinstitute.com/essay-competition"},
+    {"id": "act-global-29", "title": "Эксперимент на ускорителе ЦЕРН для школьников (Beamline for Schools)", "titleEn": "CERN Beamline for Schools (BL4S)", "type": "Исследование", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "CERN", "url": "https://beamlineforschools.cern/"},
+    {"id": "act-global-38", "title": "Международная олимпиада по климату ClimateScience", "titleEn": "ClimateScience Olympiad", "type": "Олимпиада", "subject": "Климатология", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "ClimateScience", "url": "https://climatescience.org/olympiad"},
+    {"id": "act-global-53", "title": "Международный конкурс школьного предпринимательства Diamond Challenge", "titleEn": "Diamond Challenge Youth Entrepreneurship Competition", "type": "Конкурс", "subject": "Предпринимательство", "category": "Business", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "University of Delaware", "url": "https://diamondchallenge.org/"},
+    {"id": "act-global-60", "title": "Международный математический вызов IYMC", "titleEn": "International Youth Math Challenge (IYMC)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "IYMC", "url": "https://iymc.info/en/"},
+    {"id": "act-global-61", "title": "Международный конкурс по астрономии и астрофизике IAAC", "titleEn": "International Astronomy and Astrophysics Competition (IAAC)", "type": "Олимпиада", "subject": "Астрономия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "IAAC", "url": "https://iaac.space/en/"},
+    {"id": "act-global-62", "title": "Международный IT-конкурс для девушек Technovation Girls", "titleEn": "Technovation Girls Global Tech Challenge", "type": "Хакатон", "subject": "Программирование", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Technovation", "url": "https://technovationchallenge.org/"},
+    {"id": "act-global-63", "title": "Международный инженерно-предпринимательский конкурс Conrad Challenge", "titleEn": "Conrad Challenge Innovation Competition", "type": "Конкурс", "subject": "Инженерия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Conrad Foundation", "url": "https://www.conradchallenge.org/"},
     {"id": "act-cross-2", "title": "Всероссийский конкурс научно-исследовательских работ «Высший пилотаж»", "titleEn": "Higher Flight National Student Research Contest (HSE)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "НИУ ВШЭ", "url": "https://olymp.hse.ru/projects"},
     {"id": "act-cross-3", "title": "Всероссийский конкурс научно-технологических проектов «Большие вызовы»", "titleEn": "Big Challenges Project Contest (Sirius)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Сочи", "organizer": "Образовательный центр «Сириус»", "url": "https://konkurs.sochisirius.ru"},
+    {"id": "act-ru-1", "title": "Всероссийская олимпиада школьников «Высшая проба»", "titleEn": "HSE Higher Probe Olympiad", "type": "Олимпиада", "subject": "Экономика", "category": "Social Sciences", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "НИУ ВШЭ", "url": "https://olymp.hse.ru/mmo/"},
+    {"id": "act-ru-2", "title": "Олимпиада школьников «Ломоносов» (МГУ)", "titleEn": "Lomonosov Olympiad (MSU)", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МГУ имени М.В. Ломоносова", "url": "https://olymp.msu.ru/"},
+    {"id": "act-ru-3", "title": "Олимпиада школьников «Покори Воробьёвы горы!»", "titleEn": "Conquer Sparrow Hills Olympiad (MSU)", "type": "Олимпиада", "subject": "История", "category": "Humanities", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МГУ имени М.В. Ломоносова", "url": "https://pvg.mk.ru/"},
+    {"id": "act-ru-4", "title": "Олимпиада «Физтех» по физике и математике (МФТИ)", "titleEn": "Phystech Olympiad (MIPT)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МФТИ", "url": "https://olymp-online.mipt.ru/"},
+    {"id": "act-ru-5", "title": "Национальная технологическая олимпиада (НТО)", "titleEn": "National Technological Olympiad (NTO)", "type": "Хакатон", "subject": "Искусственный интеллект", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "НТО", "url": "https://ntcontest.ru/"},
+    {"id": "act-ru-6", "title": "Открытая олимпиада школьников ИТМО", "titleEn": "ITMO Open Olympiad", "type": "Олимпиада", "subject": "Информатика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Санкт-Петербург", "organizer": "Университет ИТМО", "url": "https://olymp.itmo.ru/"},
+    {"id": "act-ru-7", "title": "Олимпиада школьников СПбГУ", "titleEn": "SPbU School Olympiad", "type": "Олимпиада", "subject": "Право", "category": "Social Sciences", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Санкт-Петербург", "organizer": "СПбГУ", "url": "https://olympiada.spbu.ru/"},
+    {"id": "act-ru-8", "title": "Всесибирская открытая олимпиада школьников (НГУ)", "titleEn": "All-Siberian Open Olympiad (NSU)", "type": "Олимпиада", "subject": "Химия", "category": "STEM", "level": "Национальный", "format": "Офлайн", "country": "Россия", "city": "Новосибирск", "organizer": "НГУ", "url": "https://sesc.nsu.ru/olymp-vsesib/"},
+    {"id": "act-ru-9", "title": "Московская олимпиада школьников (МОШ)", "titleEn": "Moscow School Olympiad", "type": "Олимпиада", "subject": "Астрономия", "category": "STEM", "level": "Городской", "format": "Офлайн", "country": "Россия", "city": "Москва", "organizer": "ЦПМ Москвы", "url": "https://mos.olimpiada.ru/"},
+    {"id": "act-ru-10", "title": "Олимпиада по программированию «Технокубок»", "titleEn": "Technocup Programming Olympiad", "type": "Олимпиада", "subject": "Программирование", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "VK / МГТУ / МФТИ", "url": "https://technocup.mail.ru/"},
+    {"id": "act-ru-11", "title": "Олимпиада школьников «Шаг в будущее» (МГТУ им. Баумана)", "titleEn": "Step into the Future Engineering Olympiad", "type": "Исследование", "subject": "Инженерия", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МГТУ им. Н.Э. Баумана", "url": "https://olymp.bmstu.ru/"},
+    {"id": "act-kz-1", "title": "Республиканские олимпиады и конкурсы РНПЦ «Дарын»", "titleEn": "Daryn Republican Olympiads (Kazakhstan)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Казахстан", "city": "Астана", "organizer": "РНПЦ «Дарын»", "url": "https://daryn.kz/"},
+    {"id": "act-kz-2", "title": "Международная Жаутыковская олимпиада (IZhO, Алматы)", "titleEn": "International Zhautykov Olympiad (IZhO)", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "Казахстан", "city": "Алматы", "organizer": "РФМШ / Дарын", "url": "https://izho.kz/"},
+    {"id": "act-kz-3", "title": "Олимпиады и хакатоны Astana Hub", "titleEn": "Astana Hub Tech Contests & Hackathons", "type": "Хакатон", "subject": "Предпринимательство", "category": "Business", "level": "Национальный", "format": "Онлайн", "country": "Казахстан", "city": "Астана", "organizer": "Astana Hub", "url": "https://astanahub.com/ru/events/"},
+    {"id": "act-ua-1", "title": "Всеукраинский конкурс-защита научных работ МАН Украины", "titleEn": "Junior Academy of Sciences of Ukraine Research Contest", "type": "Исследование", "subject": "Биология", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Украина", "city": "Киев", "organizer": "МАН Украины", "url": "https://man.gov.ua/competitions"},
 ]
 
 
@@ -266,6 +305,27 @@ def make_stable_id(url: str, title: str) -> str:
     return f"live_{digest}"
 
 
+def safe_storage_filename(act_id: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_\-]", "_", str(act_id or "card"))[:80]
+    return f"{clean}.webp"
+
+
+def is_permanent_nexup_cover(url: str) -> bool:
+    u = (url or "").strip()
+    if not u:
+        return False
+    return f"/storage/v1/object/public/{COVERS_BUCKET}/" in u
+
+
+def is_good_official_image_url(url: str) -> bool:
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return False
+    if BAD_IMAGE_URL_RE.search(u):
+        return False
+    return True
+
+
 def load_cache() -> Dict[str, Any]:
     if os.path.exists(CACHE_FILE):
         try:
@@ -273,11 +333,12 @@ def load_cache() -> Dict[str, Any]:
                 data = json.load(f)
                 if isinstance(data, dict):
                     data.setdefault("urls", {})
+                    data.setdefault("covers", {})
                     data.setdefault("cursor", 0)
                     return data
         except Exception as exc:
             log(f"Warning: could not read {CACHE_FILE}: {exc}")
-    return {"urls": {}, "cursor": 0}
+    return {"urls": {}, "covers": {}, "cursor": 0}
 
 
 def save_cache(cache: Dict[str, Any]) -> None:
@@ -289,7 +350,7 @@ def save_cache(cache: Dict[str, Any]) -> None:
 
 
 # =============================================================================
-# SUPABASE REST CLIENT WITH SCHEMA AUTO-DETECTION
+# SUPABASE REST & STORAGE CLIENT (ZERO FTP REQUIRED!)
 # =============================================================================
 class SupabaseClient:
     def __init__(self, url: str, key: str):
@@ -303,6 +364,7 @@ class SupabaseClient:
         })
         self.columns: Set[str] = set()
         self.col_types: Dict[str, str] = {}
+        self.storage_ready: bool = False
 
     def discover_schema(self) -> Set[str]:
         """Auto-detect exact columns of `activities` so upserts NEVER fail on unknown columns."""
@@ -335,6 +397,55 @@ class SupabaseClient:
 
         log("Using default column set (table may be empty or OpenAPI restricted).")
         return self.columns
+
+    def ensure_covers_bucket(self) -> bool:
+        """Auto-create public Supabase Storage bucket `covers` if it doesn't exist yet."""
+        try:
+            r_get = self.session.get(f"{self.url}/storage/v1/bucket/{COVERS_BUCKET}", timeout=15)
+            if r_get.ok:
+                self.storage_ready = True
+                log(f"Supabase Storage bucket `{COVERS_BUCKET}` is ready.")
+                return True
+            r_create = self.session.post(
+                f"{self.url}/storage/v1/bucket",
+                json={
+                    "id": COVERS_BUCKET,
+                    "name": COVERS_BUCKET,
+                    "public": True,
+                    "allowed_mime_types": ["image/webp", "image/jpeg", "image/png"],
+                    "file_size_limit": 2097152,
+                },
+                timeout=15,
+            )
+            if r_create.ok or r_create.status_code in (400, 409):
+                self.storage_ready = True
+                log(f"Supabase Storage bucket `{COVERS_BUCKET}` initialized (HTTP {r_create.status_code}).")
+                return True
+            log(f"Warning: could not initialize Storage bucket `{COVERS_BUCKET}` ({r_create.status_code}): {r_create.text[:160]}")
+        except Exception as exc:
+            log(f"Warning: Storage bucket check error: {exc}")
+        return False
+
+    def upload_cover_bytes(self, filename: str, data: bytes, content_type: str = "image/webp") -> Optional[str]:
+        """Upload image bytes to Supabase Storage and return the permanent public URL."""
+        if not self.storage_ready or not data:
+            return None
+        upload_url = f"{self.url}/storage/v1/object/{COVERS_BUCKET}/{filename}"
+        headers = {
+            "apikey": self.key,
+            "Authorization": f"Bearer {self.key}",
+            "Content-Type": content_type,
+            "x-upsert": "true",
+            "cache-control": "31536000",
+        }
+        try:
+            r = requests.post(upload_url, headers=headers, data=data, timeout=25)
+            if r.ok:
+                return f"{self.url}/storage/v1/object/public/{COVERS_BUCKET}/{filename}"
+            log(f"Storage upload failed for {filename} ({r.status_code}): {r.text[:140]}")
+        except Exception as exc:
+            log(f"Storage upload error for {filename}: {exc}")
+        return None
 
     def fetch_all_activities(self) -> List[Dict[str, Any]]:
         """Paginate through ALL rows in Supabase `activities` (bypasses 1,000-row cap)."""
@@ -400,6 +511,13 @@ class SupabaseClient:
                 if not known_cols or k in known_cols:
                     out[k] = v
 
+        # Mirror cover URL into all image columns present in the schema
+        img_val = rec.get("image") or rec.get("cover_url") or rec.get("og_image")
+        if img_val:
+            for col_name in ("image", "cover_url", "og_image"):
+                if not known_cols or col_name in known_cols:
+                    out[col_name] = img_val
+
         for d_col in ("deadline", "resultDate", "result_date"):
             if d_col in out:
                 val = out[d_col]
@@ -454,6 +572,259 @@ class SupabaseClient:
                 else:
                     log(f"  Skipped record {rec.get('id')}: {rs.status_code} {rs.text[:160]}")
         return saved
+
+
+# =============================================================================
+# RUNWARE AI PHOTOREALISTIC COVER GENERATOR + OFFICIAL EVENT PHOTO EXTRACTOR
+# =============================================================================
+SUBJECT_PHOTO_SCENES = [
+    (re.compile(r"археол|раскопк|archaeolog", re.I),
+     "young archaeologists and students excavating ancient ceramic artifacts at a sunlit outdoor archaeological dig site with brushes and field notebooks"),
+    (re.compile(r"шахмат|chess", re.I),
+     "focused young chess players competing over wooden chessboards in a bright tournament hall"),
+    (re.compile(r"медиц|фарма|врач|хирург|medic|pharma", re.I),
+     "medical students in clean white coats practicing clinical diagnostics and examining lab samples in a modern university medical center"),
+    (re.compile(r"робот|robot", re.I),
+     "teenage robotics engineers testing and programming an autonomous wheeled robot on a competition arena floor"),
+    (re.compile(r"авиац|ракет|космос|астро|space|astro|rocket|aerospace|nasa", re.I),
+     "young astronomers and aerospace students operating a professional telescope outdoors at twilight near a real observatory dome under a starry sky"),
+    (re.compile(r"кибер|cyber|ctf|безопасн", re.I),
+     "focused student cybersecurity team analyzing code on laptops together in a modern university tech arena"),
+    (re.compile(r"искусствен|машинн|анализ данн|нейросет|\bai\b|\bml\b|data\s*science", re.I),
+     "students collaborating around laptops and monitors with neural network visualizations at an AI research lab and hackathon"),
+    (re.compile(r"информат|программ|хакатон|веб|игр|алгоритм|code|software|hackathon", re.I),
+     "energetic team of young programmers coding together on laptops at a bustling student hackathon hall"),
+    (re.compile(r"инжен|энергет|engineer|energy", re.I),
+     "young engineering students building and testing a mechanical prototype with tools at a bright university workshop"),
+    (re.compile(r"физик|квант|physics|cern", re.I),
+     "students conducting a real optics and electronics experiment on an optical table in a modern university physics laboratory"),
+    (re.compile(r"матем|алгебр|геометр|math|hmmt", re.I),
+     "high school and university students solving challenging equations together at a large blackboard during a math olympiad"),
+    (re.compile(r"био|генет|нейро|brain|igem|bio", re.I),
+     "students in lab coats using optical microscopes and micropipettes in a sunlit university biology research laboratory"),
+    (re.compile(r"хими|материал|нано|chem|material|nano", re.I),
+     "students wearing safety goggles performing a titration experiment with glass flasks in a modern chemistry laboratory"),
+    (re.compile(r"эколог|климат|геолог|географ|природ|волонт|eco|climate|geolog", re.I),
+     "young environmental researchers collecting water and geological field samples along a scenic mountain river valley during a field expedition"),
+    (re.compile(r"эконом|финанс|предприн|менедж|маркет|бизнес|стартап|econ|business|startup|finance", re.I),
+     "confident young student entrepreneur pitching a business project on stage in front of an engaged audience at a youth innovation conference"),
+    (re.compile(r"прав|юрис|полит|диплом|дебат|модель оон|law|policy|diplom|debate|mun", re.I),
+     "young student delegates speaking into table microphones during a debate and diplomacy conference in a formal university hall"),
+    (re.compile(r"социол|психол|когнит|урбан|наставн|sociol|psych|urban", re.I),
+     "university students discussing urban design maps and research notes around a table in a bright modern seminar room"),
+    (re.compile(r"истори|антропол|востоков|филос|культур|history|philos|anthrop", re.I),
+     "students examining historical archives and ancient books inside a grand sunlit historic library and museum hall"),
+    (re.compile(r"литер|язык|лингв|письм|журн|медиа|эссе|lit|lang|lingu|writing|essay|journal", re.I),
+     "young writers and students reading and writing essays at wooden tables in a classic sunlit university library"),
+    (re.compile(r"кино|музык|театр|режисс|cinema|film|music|theater", re.I),
+     "young filmmakers and artists operating a cinema camera and lighting gear on a real creative production set"),
+    (re.compile(r"дизайн|ux|ui|архит|3d|фото|рисов|иллюстр|design|archit|art|photo", re.I),
+     "young designers and architecture students sketching concepts and assembling scale models in a bright creative studio"),
+    (re.compile(r"спорт|футбол|баскет|плаван|теннис|бег|туризм|лыж|sport", re.I),
+     "young student athletes competing energetically on a sunlit outdoor stadium track during a youth championship"),
+]
+
+
+def build_photo_prompt(row: Dict[str, Any]) -> Tuple[str, int]:
+    """Create a rich, photorealistic documentary prompt tailored to the specific event."""
+    subject = str(row.get("subject") or "")
+    title_en = str(row.get("titleEn") or row.get("title_en") or "")
+    title_ru = str(row.get("title") or "")
+    ev_type = str(row.get("type") or "")
+    blob = f"{subject} {title_en} {title_ru}"
+
+    scene = "motivated high school and university students collaborating on a scientific competition project in a bright modern university hall"
+    for pat, desc in SUBJECT_PHOTO_SCENES:
+        if pat.search(blob):
+            scene = desc
+            break
+
+    setting_hint = ""
+    if "Хакатон" in ev_type:
+        setting_hint = "dynamic team sprint atmosphere, "
+    elif "Исследование" in ev_type:
+        setting_hint = "authentic hands-on research atmosphere, "
+    elif "Олимпиада" in ev_type:
+        setting_hint = "academic olympiad competition atmosphere, "
+    elif "Программа" in ev_type:
+        setting_hint = "inspiring university campus summer school atmosphere, "
+
+    clean_ctx = re.sub(r"[^A-Za-z\s\-]", " ", title_en)
+    clean_ctx = re.sub(
+        r"\b(the|and|for|of|in|on|at|to|open|annual|international|national|all|russian|olympiad|contest|competition|program|challenge)\b",
+        "",
+        clean_ctx,
+        flags=re.I,
+    )
+    clean_ctx = re.sub(r"\s+", " ", clean_ctx).strip()[:65]
+    ctx_clause = f"related to {clean_ctx}, " if len(clean_ctx) >= 5 else ""
+
+    prompt = (
+        f"Candid documentary photojournalism photograph of {scene}, "
+        f"{setting_hint}{ctx_clause}"
+        "real people with natural expressions, authentic environment, natural daylight, "
+        "shot on 35mm DSLR camera, shallow depth of field, crisp photorealistic detail, "
+        "editorial reportage photography, no text, no letters, no logos, no watermarks, no illustration, no cartoon"
+    )
+    seed_hash = int(hashlib.sha1(str(row.get("id") or title_ru).encode("utf-8")).hexdigest()[:8], 16)
+    return prompt, seed_hash
+
+
+def extract_og_image_from_html(html: str, base_url: str) -> str:
+    """Try to extract a genuine event photo (og:image / twitter:image) from the organizer HTML."""
+    if not html:
+        return ""
+    candidates: List[str] = []
+    if BeautifulSoup is not None:
+        soup = BeautifulSoup(html, "html.parser")
+        for attr_key, attr_val in (
+            ("property", "og:image"),
+            ("name", "twitter:image"),
+            ("property", "og:image:secure_url"),
+        ):
+            tag = soup.find("meta", attrs={attr_key: attr_val})
+            if tag and tag.get("content"):
+                candidates.append(str(tag.get("content")).strip())
+    else:
+        for m in re.finditer(
+            r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
+            html,
+            re.IGNORECASE,
+        ):
+            candidates.append(m.group(1).strip())
+
+    for raw in candidates:
+        abs_url = urllib.parse.urljoin(base_url, raw)
+        if is_good_official_image_url(abs_url):
+            return abs_url
+    return ""
+
+
+def download_valid_official_photo(img_url: str) -> Tuple[Optional[bytes], str]:
+    """Download organizer photo only if it is a real raster image >= 18 KB (filters out icons/placeholders)."""
+    if not is_good_official_image_url(img_url):
+        return None, ""
+    try:
+        r = requests.get(img_url, headers=HTTP_HEADERS, timeout=12, allow_redirects=True)
+        if not r.ok:
+            return None, ""
+        ctype = (r.headers.get("Content-Type") or "").lower().split(";")[0].strip()
+        if ctype not in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
+            return None, ""
+        content = r.content
+        if len(content) < 18000 or len(content) > 2000000:
+            return None, ""
+        return content, ("image/jpeg" if ctype == "image/jpg" else ctype)
+    except Exception:
+        return None, ""
+
+
+def generate_cover_via_runware(row: Dict[str, Any]) -> Optional[bytes]:
+    """Call Runware REST API (FLUX.1 schnell) to generate a 768x448 WEBP real-life photograph."""
+    if not RUNWARE_API_KEY:
+        return None
+    prompt, seed = build_photo_prompt(row)
+    payload = [
+        {
+            "taskType": "imageInference",
+            "taskUUID": str(uuid.uuid4()),
+            "model": RUNWARE_MODEL,
+            "positivePrompt": prompt,
+            "width": 768,
+            "height": 448,
+            "steps": 4,
+            "numberResults": 1,
+            "seed": seed,
+            "outputType": "URL",
+            "outputFormat": "WEBP",
+            "outputQuality": 82,
+            "includeCost": True,
+        }
+    ]
+    headers = {
+        "Authorization": f"Bearer {RUNWARE_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    for attempt in range(3):
+        try:
+            r = requests.post("https://api.runware.ai/v1", headers=headers, json=payload, timeout=45)
+            if r.status_code == 429:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            if not r.ok:
+                if attempt == 2:
+                    log(f"Runware HTTP {r.status_code}: {r.text[:180]}")
+                time.sleep(1.5)
+                continue
+            body = r.json()
+            items = body.get("data") or []
+            if not items or not isinstance(items[0], dict):
+                continue
+            img_url = items[0].get("imageURL")
+            if not img_url:
+                continue
+            img_resp = requests.get(img_url, timeout=20)
+            if img_resp.ok and len(img_resp.content) > 5000:
+                return img_resp.content
+        except Exception as exc:
+            if attempt == 2:
+                log(f"Runware error for {row.get('id')}: {exc}")
+            time.sleep(1.5)
+    return None
+
+
+def ensure_cover_for_row(
+    row: Dict[str, Any],
+    sb: SupabaseClient,
+    cover_cache: Dict[str, str],
+    og_hint_url: str = "",
+) -> Optional[str]:
+    """
+    Guarantees a permanent, fast, photorealistic cover URL in Supabase Storage:
+    1. Reuse existing permanent Supabase cover if already generated (unless FORCE_REGEN_COVERS).
+    2. Try real official event photo (og:image) from organizer site -> re-host to Supabase Storage.
+    3. Otherwise generate photorealistic documentary photo via Runware -> upload to Supabase Storage.
+    """
+    act_id = str(row.get("id") or "").strip()
+    if not act_id:
+        return None
+
+    existing_img = str(row.get("image") or row.get("cover_url") or row.get("og_image") or "").strip()
+    if not FORCE_REGEN_COVERS:
+        if is_permanent_nexup_cover(existing_img):
+            cover_cache[act_id] = existing_img
+            return existing_img
+        cached_url = cover_cache.get(act_id, "")
+        if is_permanent_nexup_cover(cached_url):
+            return cached_url
+
+    if not sb.storage_ready:
+        return None
+
+    # Step 1: Try real photo from organizer's website
+    candidate_og = og_hint_url
+    if not candidate_og and is_good_official_image_url(existing_img) and "runware.ai" not in existing_img:
+        candidate_og = existing_img
+    if candidate_og:
+        raw_bytes, ctype = download_valid_official_photo(candidate_og)
+        if raw_bytes:
+            ext = "jpg" if ctype == "image/jpeg" else ("png" if ctype == "image/png" else "webp")
+            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + f"_org.{ext}"
+            pub_url = sb.upload_cover_bytes(fname, raw_bytes, ctype)
+            if pub_url:
+                cover_cache[act_id] = pub_url
+                return pub_url
+
+    # Step 2: Generate photorealistic documentary image via Runware FLUX.1 [schnell]
+    webp_bytes = generate_cover_via_runware(row)
+    if webp_bytes:
+        fname = safe_storage_filename(act_id)
+        pub_url = sb.upload_cover_bytes(fname, webp_bytes, "image/webp")
+        if pub_url:
+            cover_cache[act_id] = pub_url
+            return pub_url
+
+    return None
 
 
 # =============================================================================
@@ -587,26 +958,29 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
     return merged[:9500], top_sublinks
 
 
-def crawl_organizer_site(url: str) -> Tuple[int, str]:
-    """Fetch organizer main page + up to 4 deadline/schedule subpages."""
+def crawl_organizer_site(url: str) -> Tuple[int, str, str]:
+    """Fetch organizer main page + up to 4 deadline/schedule subpages + og:image URL."""
     status, html, final_url = fetch_url_html(url)
-    if status == 404 or status == 410:
-        return status, ""
+    if status in (404, 410):
+        return status, "", ""
     if not html:
-        return status, ""
+        return status, "", ""
 
+    og_img = extract_og_image_from_html(html, final_url or url)
     main_text, sublinks = extract_clean_text_and_sublinks(html, final_url or url)
     parts = [f"[MAIN PAGE: {final_url or url}]\n{main_text}"]
 
     for sub in sublinks:
         st_sub, html_sub, fin_sub = fetch_url_html(sub, timeout=10)
         if st_sub == 200 and html_sub:
+            if not og_img:
+                og_img = extract_og_image_from_html(html_sub, fin_sub or sub)
             sub_text, _ = extract_clean_text_and_sublinks(html_sub, fin_sub or sub)
             if sub_text:
                 parts.append(f"\n[SUBPAGE: {fin_sub or sub}]\n{sub_text[:3500]}")
 
     combined = "\n".join(parts)[:16000]
-    return status, combined
+    return status, combined, og_img
 
 
 # =============================================================================
@@ -702,11 +1076,9 @@ def call_gemini(
 def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
     """
     Checks the real current-season deadline directly from the organizer website,
-    falling back to Gemini Google Search Grounding if the page is JS-only/blocked
-    or lacks a clear date on the landing page.
-    NEVER fabricates a date.
+    falling back to Gemini Google Search Grounding if needed. Also captures og:image.
     """
-    http_status, site_text = crawl_organizer_site(url)
+    http_status, site_text, og_img = crawl_organizer_site(url)
 
     if http_status in (404, 410):
         return {
@@ -714,6 +1086,7 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
             "status": "closed",
             "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
             "result_date": None,
+            "og_image": "",
             "method": f"http_{http_status}",
             "quote": f"URL returned HTTP {http_status}",
         }
@@ -724,6 +1097,7 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
             "status": "closed",
             "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
             "result_date": None,
+            "og_image": "",
             "method": "dead_or_parked",
             "quote": "Dead, soft-404, or parked domain",
         }
@@ -750,11 +1124,11 @@ Below is text scraped RIGHT NOW from the organizer's official website and subpag
 
 TASK:
 1. Determine the REAL application/registration deadline (when sign-up/submissions CLOSE) for the current or upcoming season (relative to {TODAY_ISO}).
-2. NEVER confuse the competition/tournament/event date (e.g. "February 13, 2027 at MIT") with the registration deadline! If the text only shows the event/tournament date and does NOT state when registration closes, return status="need_search".
-3. NEVER invent, guess, or estimate a date that is not explicitly supported by the text. Only fill result_date if the website explicitly announces when results will be published (otherwise null).
-4. If the website explicitly says the current season already ended / registration is closed / "Mission Complete" / domain is for sale / page not found and does NOT give an exact future registration deadline for the next season, return status="closed" and put the past deadline date (YYYY-MM-DD) if visible (or null if only "ended/closed" is shown).
+2. NEVER confuse the competition/tournament/event date with the registration deadline! If the text only shows the event date and does NOT state when registration closes, return status="need_search".
+3. NEVER invent or guess a date. Only fill result_date if officially stated (otherwise null).
+4. If the website explicitly says the current season already ended / registration is closed and does NOT give an exact future deadline for the next season, return status="closed".
 5. If the website explicitly gives an upcoming registration/application deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-6. If the text does NOT clearly contain the registration deadline (e.g. truncated, dynamic JS calendar, or on another subpage), return status="need_search".
+6. If the text does NOT clearly contain the registration deadline, return status="need_search".
 
 Return ONLY valid JSON with these exact keys:
 {{
@@ -775,6 +1149,7 @@ Return ONLY valid JSON with these exact keys:
                     "status": "open",
                     "deadline": dl,
                     "result_date": rd if is_valid_iso_date(rd) else None,
+                    "og_image": og_img,
                     "method": "direct_html",
                     "quote": quote,
                 }
@@ -785,6 +1160,7 @@ Return ONLY valid JSON with these exact keys:
                     "status": "closed",
                     "deadline": past_dl,
                     "result_date": rd if is_valid_iso_date(rd) else None,
+                    "og_image": og_img,
                     "method": "direct_html",
                     "quote": quote,
                 }
@@ -795,14 +1171,14 @@ Use Google Search to check the OFFICIAL website ({domain} / {url}) for the REAL 
 "{title}" (Organizer: {organizer}).
 
 STRICT RULES:
-- Rely ONLY on official organizer announcements or authoritative olympiad portals (like olimpiada.ru for Russian olympiads).
-- Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date as the registration deadline!
-- NEVER guess or fabricate a deadline or result_date! Leave result_date as null unless officially published.
-- If the current season has ALREADY ENDED (registration closed, competition already took place, site dead/404) and the next season's exact registration deadline has NOT been officially published yet, return status="closed" and the past deadline date (YYYY-MM-DD) if known.
+- Rely ONLY on official organizer announcements or authoritative olympiad portals (like olimpiada.ru, daryn.kz, man.gov.ua).
+- Extract the REGISTRATION / APPLICATION DEADLINE — do NOT substitute the tournament/event date!
+- NEVER guess or fabricate a deadline or result_date.
+- If the current season has ALREADY ENDED and the next season's exact deadline is not published, return status="closed".
 - If registration is currently OPEN or upcoming with an officially published deadline >= {TODAY_ISO}, return status="open" and deadline="YYYY-MM-DD".
-- ONLY if no concrete registration deadline is officially announced anywhere for the current/next season (e.g. rolling admission or TBA), return status="unknown" and deadline=null.
+- ONLY if no concrete deadline is officially announced anywhere (e.g. rolling or TBA), return status="unknown" and deadline=null.
 
-Return ONLY raw JSON (no markdown, no explanation):
+Return ONLY raw JSON:
 {{
   "status": "open" | "closed" | "unknown",
   "deadline": "YYYY-MM-DD" or null,
@@ -821,6 +1197,7 @@ Return ONLY raw JSON (no markdown, no explanation):
                 "status": "open",
                 "deadline": dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
+                "og_image": og_img,
                 "method": "google_search",
                 "quote": quote,
             }
@@ -831,6 +1208,7 @@ Return ONLY raw JSON (no markdown, no explanation):
                 "status": "closed",
                 "deadline": past_dl,
                 "result_date": rd if is_valid_iso_date(rd) else None,
+                "og_image": og_img,
                 "method": "google_search",
                 "quote": quote,
             }
@@ -840,15 +1218,16 @@ Return ONLY raw JSON (no markdown, no explanation):
                 "status": "unknown",
                 "deadline": None,
                 "result_date": rd if is_valid_iso_date(rd) else None,
+                "og_image": og_img,
                 "method": "google_search_unknown",
                 "quote": quote,
             }
 
-    return {"ok": False, "status": "transient_error", "deadline": None, "result_date": None, "method": "failed", "quote": ""}
+    return {"ok": False, "status": "transient_error", "deadline": None, "result_date": None, "og_image": og_img, "method": "failed", "quote": ""}
 
 
 # =============================================================================
-# AI REAL OPPORTUNITY DISCOVERY (ONLY WITH REAL UPCOMING DEADLINES)
+# AI REAL OPPORTUNITY DISCOVERY (180-DAY HORIZON + RU/KZ/UA/GLOBAL)
 # =============================================================================
 def discover_real_opportunities(
     subj_ru: str,
@@ -860,21 +1239,21 @@ def discover_real_opportunities(
     kind_ru: str,
     ev_type: str,
     existing_keys: Set[str],
-    count: int = 15,
+    count: int = 18,
 ) -> List[Dict[str, Any]]:
-    horizon_iso = (TODAY + datetime.timedelta(days=90)).isoformat()
+    horizon_iso = (TODAY + datetime.timedelta(days=180)).isoformat()
     prompt = f"""Today's exact date is {TODAY_ISO}.
-Use Google Search to find {count} REAL, currently open student opportunities (ages 13–22) matching:
+Use Google Search to find {count} REAL, currently open or upcoming student opportunities (ages 13–25) matching:
 - Subject: {subj_ru} ({subj_en})
 - Region: {region_ru} ({region_en})
 - Type: {kind_ru} ({ev_type})
 
 CRITICAL REQUIREMENTS:
-1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant with its REAL official program page URL (https://...). Do NOT use generic university homepages.
-2. Only include entry-level / open-registration opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").
-3. ONLY include opportunities that have an OFFICIALLY PUBLISHED exact registration deadline between {TODAY_ISO} and {horizon_iso} (prioritize deadlines within the next 30–45 days!). Format YYYY-MM-DD. Do NOT include items with TBA/unknown/null deadlines and NEVER invent a fake date.
+1. Every opportunity MUST be a REAL, existing program/olympiad/hackathon/contest/grant/conference with its REAL official program page URL (https://...). Do NOT use generic university homepages.
+2. Only include open-registration / entry-level opportunities (DO NOT include closed continuation stages like "муниципальный этап", "региональный этап", "заключительный этап", "semifinal").
+3. ONLY include opportunities that have an OFFICIALLY PUBLISHED exact registration deadline between {TODAY_ISO} and {horizon_iso}. Format YYYY-MM-DD. NEVER invent a fake date.
 4. Provide clean Russian (`title`, `summaryRu`, `whyRu`, `thinkRu`, `prizeRu`, `costRu`, `organizer`) AND English (`titleEn`, `summaryEn`, `whyEn`, `thinkEn`, `prizeEn`, `costEn`) fields.
-5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real `country` and `city` in Russian.
+5. Format must be strictly "Онлайн" or "Офлайн". If "Офлайн", specify real `country` ("Россия", "Казахстан", "Украина", etc.) and `city` in Russian.
 
 Return ONLY a valid JSON array of objects with keys:
 title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn,
@@ -899,7 +1278,7 @@ deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, priz
 
         dl = raw.get("deadline")
         if not dl or not is_valid_iso_date(str(dl)) or str(dl) < TODAY_ISO:
-            continue  # Skip items without a real upcoming deadline!
+            continue
 
         norm_key = make_stable_id(url, title)
         if norm_key in existing_keys:
@@ -915,6 +1294,15 @@ deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, priz
         fmt = "Офлайн" if str(raw.get("format") or "").strip().lower() in ("офлайн", "offline") else "Онлайн"
         paid = bool(raw.get("paid", False))
 
+        raw_country = str(raw.get("country") or "").strip()
+        if not raw_country and level != "Международный":
+            if "Казахстан" in region_ru:
+                raw_country = "Казахстан"
+            elif "Украина" in region_ru:
+                raw_country = "Украина"
+            elif "Россия" in region_ru:
+                raw_country = "Россия"
+
         accepted.append({
             "id": norm_key,
             "title": title,
@@ -925,7 +1313,7 @@ deadline, resultDate, summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, priz
             "subject": subj_ru,
             "level": level,
             "format": fmt,
-            "country": str(raw.get("country") or ("" if level == "Международный" else region_ru)).strip(),
+            "country": raw_country,
             "city": str(raw.get("city") or "").strip() if fmt == "Офлайн" else "",
             "minAge": max(10, min(min_age, 25)),
             "maxAge": max(min_age, min(max_age, 99)),
@@ -989,18 +1377,16 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
     return (age_days >= RECHECK_DAYS), 50
 
 
+def is_active_dated(r: Dict[str, Any]) -> bool:
+    st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
+    if st in ("closed", "expired", "unknown"):
+        return False
+    dl = str(r.get("deadline") or "").strip()
+    return bool(dl and is_valid_iso_date(dl) and dl >= TODAY_ISO)
+
+
 def count_active(rows: List[Dict[str, Any]]) -> int:
-    """Count ONLY active rows that have a verified upcoming deadline."""
-    c = 0
-    for r in rows:
-        st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
-        if st in ("closed", "expired", "unknown"):
-            continue
-        dl = str(r.get("deadline") or "").strip()
-        if not dl or not is_valid_iso_date(dl) or dl < TODAY_ISO:
-            continue
-        c += 1
-    return c
+    return sum(1 for r in rows if is_active_dated(r))
 
 
 def main() -> int:
@@ -1011,11 +1397,16 @@ def main() -> int:
         log("ERROR: GEMINI_API_KEY must be set in GitHub Secrets.")
         return 1
 
-    log(f"=== NexUp Verified Deadline Sync started ({TODAY_ISO}) ===")
+    log(f"=== NexUp Sync & Real Photo Cover Pipeline started ({TODAY_ISO}) ===")
+    log(f"Runware cover generation: {'ENABLED (' + RUNWARE_MODEL + ')' if RUNWARE_API_KEY else 'DISABLED (set RUNWARE_API_KEY secret)'}")
+
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
     sb.discover_schema()
+    sb.ensure_covers_bucket()
+
     cache = load_cache()
     url_cache: Dict[str, Any] = cache.setdefault("urls", {})
+    cover_cache: Dict[str, str] = cache.setdefault("covers", {})
 
     existing_rows = sb.fetch_all_activities()
     log(f"Loaded {len(existing_rows)} existing rows from Supabase ({count_active(existing_rows)} active with exact deadline).")
@@ -1032,6 +1423,9 @@ def main() -> int:
             existing_by_id[s["id"]] = dict(s)
             existing_rows.append(dict(s))
 
+    # -------------------------------------------------------------------------
+    # STEP 1: LIVE DEADLINE VERIFICATION
+    # -------------------------------------------------------------------------
     url_to_rows: Dict[str, List[Dict[str, Any]]] = {}
     url_priority: Dict[str, int] = {}
     for row in existing_rows:
@@ -1049,6 +1443,7 @@ def main() -> int:
     log(f"Unique URLs needing live verification: {len(urls_ranked)} (checking {len(batch_urls)} this run).")
 
     updated_rows: List[Dict[str, Any]] = []
+    og_hints_by_id: Dict[str, str] = {}
     stats = {"open": 0, "closed": 0, "unknown": 0, "transient_error": 0}
 
     def _worker(u_key: str) -> Tuple[str, Dict[str, Any]]:
@@ -1073,6 +1468,7 @@ def main() -> int:
                     "status": st,
                     "deadline": res.get("deadline"),
                     "result_date": res.get("result_date"),
+                    "og_image": res.get("og_image", ""),
                     "verified_at": TODAY_ISO,
                     "method": res.get("method"),
                     "quote": res.get("quote", ""),
@@ -1085,6 +1481,8 @@ def main() -> int:
                         patched["resultDate"] = res["result_date"]
                     patched["deadlineStatus"] = st
                     patched["verifiedAt"] = TODAY_ISO
+                    if res.get("og_image"):
+                        og_hints_by_id[str(patched["id"])] = res["og_image"]
                     updated_rows.append(patched)
                     existing_by_id[str(patched["id"])] = patched
 
@@ -1092,6 +1490,9 @@ def main() -> int:
         n_saved = sb.upsert_activities(updated_rows)
         log(f"Upserted {n_saved} verified rows to Supabase. Breakdown: {stats}")
 
+    # -------------------------------------------------------------------------
+    # STEP 2: DISCOVER NEW REAL OPPORTUNITIES
+    # -------------------------------------------------------------------------
     current_active = count_active(list(existing_by_id.values()))
     deficit = max(0, TARGET_ACTIVE_COUNT - current_active)
     log(f"Active dated cards in Supabase: {current_active} / {TARGET_ACTIVE_COUNT} (deficit: {deficit}).")
@@ -1102,7 +1503,7 @@ def main() -> int:
         cursor = int(cache.get("cursor") or 0)
         combos = len(SUBJECTS_66) * len(DISCOVERY_REGIONS) * len(DISCOVERY_TYPES)
         attempts = 0
-        max_calls = max(6, (to_discover // 10) + 4)
+        max_calls = max(8, (to_discover // 10) + 6)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
             idx = (cursor + attempts) % combos
@@ -1115,7 +1516,7 @@ def main() -> int:
 
             log(f"Discovering dated opportunities: {subj_ru} | {reg_ru} | {kind_ru} ...")
             batch = discover_real_opportunities(
-                subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type, existing_keys, count=15
+                subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type, existing_keys, count=18
             )
             attempts += 1
 
@@ -1134,6 +1535,7 @@ def main() -> int:
                                 "status": v["status"],
                                 "deadline": v.get("deadline"),
                                 "result_date": v.get("result_date"),
+                                "og_image": v.get("og_image", ""),
                                 "verified_at": TODAY_ISO,
                                 "method": v.get("method"),
                                 "quote": v.get("quote", ""),
@@ -1141,12 +1543,14 @@ def main() -> int:
                     if not v.get("ok"):
                         return None
                     if v.get("status") != "open" or not v.get("deadline"):
-                        return None  # Only save new cards with a verified future deadline!
+                        return None
                     item["deadline"] = v["deadline"]
                     if v.get("result_date"):
                         item["resultDate"] = v["result_date"]
                     item["deadlineStatus"] = "open"
                     item["verifiedAt"] = TODAY_ISO
+                    if v.get("og_image"):
+                        og_hints_by_id[str(item["id"])] = v["og_image"]
                     return item
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
@@ -1161,6 +1565,50 @@ def main() -> int:
                 log(f"  Verified & saved {n_ins} new dated opportunities (total added this run: {len(discovered_all)}).")
 
         cache["cursor"] = (cursor + attempts) % combos
+
+    # -------------------------------------------------------------------------
+    # STEP 3: GENERATE & UPLOAD REAL PHOTO COVERS TO SUPABASE STORAGE
+    # -------------------------------------------------------------------------
+    if MAX_COVERS_PER_RUN > 0 and sb.storage_ready and (RUNWARE_API_KEY or og_hints_by_id):
+        cover_candidates: List[Dict[str, Any]] = []
+        for row in existing_by_id.values():
+            if not is_active_dated(row):
+                continue
+            cur_img = str(row.get("image") or row.get("cover_url") or row.get("og_image") or "").strip()
+            if not FORCE_REGEN_COVERS and is_permanent_nexup_cover(cur_img):
+                continue
+            cover_candidates.append(row)
+
+        # Prioritize soonest deadlines first so top cards get real photos right away!
+        cover_candidates.sort(key=lambda r: str(r.get("deadline") or "9999-12-31"))
+        cover_batch = cover_candidates[:MAX_COVERS_PER_RUN]
+        log(f"Active cards needing real photo covers: {len(cover_candidates)} (processing {len(cover_batch)} this run).")
+
+        if cover_batch:
+            cover_updated: List[Dict[str, Any]] = []
+
+            def _cover_worker(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                rid = str(row.get("id") or "")
+                u_key = normalize_url(str(row.get("url") or ""))
+                og_hint = og_hints_by_id.get(rid) or (url_cache.get(u_key) or {}).get("og_image", "")
+                new_url = ensure_cover_for_row(row, sb, cover_cache, og_hint_url=og_hint)
+                if not new_url:
+                    return None
+                patched = dict(row)
+                patched["image"] = new_url
+                patched["cover_url"] = new_url
+                patched["og_image"] = new_url
+                return patched
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=COVER_CONCURRENCY) as pool:
+                for res_row in pool.map(_cover_worker, cover_batch):
+                    if res_row:
+                        cover_updated.append(res_row)
+                        existing_by_id[str(res_row["id"])] = res_row
+
+            if cover_updated:
+                n_cov = sb.upsert_activities(cover_updated)
+                log(f"Uploaded & saved {n_cov} permanent real photo covers to Supabase Storage!")
 
     save_cache(cache)
     final_active = count_active(list(existing_by_id.values()))
