@@ -55,16 +55,16 @@ SUPABASE_SERVICE_KEY = (
 
 COVERS_BUCKET = os.environ.get("COVERS_BUCKET", "covers").strip()
 TARGET_ACTIVE_COUNT = int(os.environ.get("TARGET_ACTIVE_COUNT", "3000"))
-MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "180"))
-MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "240"))
-MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "150"))
+MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "350"))
+MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "500"))
+MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "300"))
 RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "7"))
 SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
-CONCURRENCY = int(os.environ.get("CONCURRENCY", "10"))
+CONCURRENCY = int(os.environ.get("CONCURRENCY", "12"))
 LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "4"))
-COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "4"))
+COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
 # Verified fast, low-cost LLMs on Runware's OpenAI-compatible /v1/chat/completions endpoint
@@ -281,6 +281,29 @@ FLAGSHIP_SEEDS = [
 def log(msg: str) -> None:
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
     print(f"[{ts}] {msg}", flush=True)
+
+
+import ipaddress
+
+def is_safe_public_url(url: str) -> bool:
+    """Prevent SSRF: allow only http/https URLs pointing to public, non-private hosts."""
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")) or len(u) > 2048:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(u)
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.endswith(".local") or host.endswith(".internal"):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+                return False
+        except ValueError:
+            pass
+        return True
+    except Exception:
+        return False
 
 
 def strip_www(netloc: str) -> str:
@@ -858,7 +881,7 @@ def extract_og_image_from_html(html: str, base_url: str) -> str:
 
 def download_valid_official_photo(img_url: str) -> Tuple[Optional[bytes], str]:
     """Download organizer photo only if it is a real raster image >= 18 KB (filters out icons/placeholders)."""
-    if not is_good_official_image_url(img_url):
+    if not is_good_official_image_url(img_url) or not is_safe_public_url(img_url):
         return None, ""
     try:
         r = requests.get(img_url, headers=HTTP_HEADERS, timeout=12, allow_redirects=True)
@@ -1019,7 +1042,7 @@ def ensure_cover_for_row(
 # =============================================================================
 def fetch_url_html(url: str, timeout: int = 12) -> Tuple[int, str, str]:
     """Fetch HTML cleanly; gracefully retries without SSL verify for legacy .ru cert chains."""
-    if not url or not url.startswith(("http://", "https://")):
+    if not is_safe_public_url(url):
         return 0, "", ""
     try:
         resp = requests.get(url, headers=HTTP_HEADERS, timeout=timeout, allow_redirects=True)
@@ -1762,6 +1785,8 @@ def discover_real_opportunities(
             "organizer": str(raw.get("organizer") or "Официальный организатор").strip(),
             "deadline": dl,
             "deadlineMode": mode,
+            "deadline_type": mode,
+            "deadline_label": approx_ru,
             "approxDeadlineRu": approx_ru,
             "approxDeadlineEn": approx_en,
             "resultDate": rd,
@@ -2008,6 +2033,9 @@ def main() -> int:
                     d_type = res.get("deadline_type") or ("exact" if (st == "open" and res.get("deadline")) else (st if st in ("rolling", "projected", "approx") else "unknown"))
                     patched["deadline_type"] = d_type
                     patched["deadline_label"] = str(res.get("deadline_label") or "")
+                    d_type = res.get("deadline_type") or ("exact" if (st == "open" and res.get("deadline")) else (st if st in ("rolling", "projected", "approx") else "unknown"))
+                    patched["deadline_type"] = d_type
+                    patched["deadline_label"] = str(res.get("deadline_label") or "")
                     patched["deadlineStatus"] = st
                     patched["verifiedAt"] = TODAY_ISO
                     if res.get("og_image"):
@@ -2032,13 +2060,13 @@ def main() -> int:
         cursor = int(cache.get("cursor") or 0)
         combos = len(SUBJECTS_66) * len(DISCOVERY_REGIONS) * len(DISCOVERY_TYPES)
         attempts = 0
-        max_calls = max(25, (to_discover // 6) + 20)
+        max_calls = max(35, (to_discover // 8) + 25)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
             idx = (cursor + attempts) % combos
-            s_idx = idx % len(SUBJECTS_66)
-            r_idx = (idx // len(SUBJECTS_66)) % len(DISCOVERY_REGIONS)
-            t_idx = (idx // (len(SUBJECTS_66) * len(DISCOVERY_REGIONS))) % len(DISCOVERY_TYPES)
+            r_idx = idx % len(DISCOVERY_REGIONS)
+            s_idx = (idx // len(DISCOVERY_REGIONS)) % len(SUBJECTS_66)
+            t_idx = (idx // (len(DISCOVERY_REGIONS) * len(SUBJECTS_66))) % len(DISCOVERY_TYPES)
             subj_ru, subj_en, cat = SUBJECTS_66[s_idx]
             reg_ru, reg_en, lvl = DISCOVERY_REGIONS[r_idx]
             kind_ru, ev_type = DISCOVERY_TYPES[t_idx]
