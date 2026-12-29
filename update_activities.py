@@ -63,7 +63,7 @@ SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
 CONCURRENCY = int(os.environ.get("CONCURRENCY", "12"))
-LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "4"))
+LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "2"))
 COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
@@ -79,6 +79,8 @@ RUNWARE_LLM_MODELS = (
 
 _LLM_LOCK = threading.Lock()
 _LLM_SEM = threading.Semaphore(LLM_CONCURRENCY)
+_LLM_LOCAL = threading.local()
+_LAST_LLM_TS = 0.0
 _RW_LLM_COOLDOWN_UNTIL: Dict[str, float] = {}
 _RW_LLM_DISABLED: Set[str] = set()
 _RUNWARE_OUT_OF_CREDITS = False
@@ -1356,6 +1358,12 @@ def call_runware_llm(
 
         for attempt in range(max_retries):
             with _LLM_SEM:
+                global _LAST_LLM_TS
+                with _LLM_LOCK:
+                    wait_s = 0.65 - (time.time() - _LAST_LLM_TS)
+                    if wait_s > 0:
+                        time.sleep(wait_s)
+                    _LAST_LLM_TS = time.time()
                 try:
                     r = requests.post(endpoint, headers=headers, json=body, timeout=55)
                 except Exception:
@@ -1374,9 +1382,15 @@ def call_runware_llm(
                 break
 
             if r.status_code in (429, 503):
+                should_log = False
                 with _LLM_LOCK:
-                    _RW_LLM_COOLDOWN_UNTIL[model] = time.time() + 25.0
-                log(f"Runware LLM {model} HTTP {r.status_code} -> switching model for 25s")
+                    prev_cd = _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0)
+                    now_ts = time.time()
+                    if now_ts >= prev_cd:
+                        should_log = True
+                    _RW_LLM_COOLDOWN_UNTIL[model] = now_ts + 30.0
+                if should_log:
+                    log(f"Runware LLM {model} HTTP {r.status_code} -> switching model for 30s")
                 break
 
             if not r.ok:
@@ -1395,6 +1409,7 @@ def call_runware_llm(
                 txt = str(msg.get("content") or "").strip()
                 if not txt:
                     break
+                _LLM_LOCAL.last_model = model
                 if expect_json:
                     parsed = extract_json_block(txt)
                     if parsed is not None:
@@ -1577,7 +1592,7 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
         )
         ok, res = call_runware_llm(prompt_html, expect_json=True, max_tokens=600)
         if ok and isinstance(res, dict) and str(res.get("status") or "").lower().strip() != "need_search":
-            parsed = _parse_verified_llm_result(res, og_img, "direct_html_runware")
+            parsed = _parse_verified_llm_result(res, og_img, f"html:{getattr(_LLM_LOCAL, 'last_model', 'runware')}")
             if parsed:
                 return parsed
 
@@ -1625,7 +1640,7 @@ def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, A
     )
     ok_s, res_s = call_runware_llm(prompt_search, expect_json=True, max_tokens=600)
     if ok_s and isinstance(res_s, dict):
-        parsed_s = _parse_verified_llm_result(res_s, og_img, "web_search_runware")
+        parsed_s = _parse_verified_llm_result(res_s, og_img, f"search:{getattr(_LLM_LOCAL, 'last_model', 'runware')}")
         if parsed_s:
             return parsed_s
 
@@ -2007,11 +2022,16 @@ def main() -> int:
         return u_key, res
 
     if batch_urls:
+        done_v = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
             for u_key, res in pool.map(_worker, batch_urls):
+                done_v += 1
                 if not res.get("ok"):
                     stats["transient_error"] += 1
                     continue
+                sample_t = str(url_to_rows[u_key][0].get("title") or u_key)[:45]
+                dl_show = res.get("deadline") or res.get("deadline_label") or "—"
+                log(f"  [VERIFY {done_v}/{len(batch_urls)}] {sample_t} -> {res.get('deadline_type', res.get('status'))}: {dl_show} ({res.get('method', '')})")
 
                 st = res["status"]
                 stats[st] = stats.get(st, 0) + 1
@@ -2030,9 +2050,6 @@ def main() -> int:
                     patched["deadline"] = res.get("deadline")
                     if res.get("result_date"):
                         patched["resultDate"] = res["result_date"]
-                    d_type = res.get("deadline_type") or ("exact" if (st == "open" and res.get("deadline")) else (st if st in ("rolling", "projected", "approx") else "unknown"))
-                    patched["deadline_type"] = d_type
-                    patched["deadline_label"] = str(res.get("deadline_label") or "")
                     d_type = res.get("deadline_type") or ("exact" if (st == "open" and res.get("deadline")) else (st if st in ("rolling", "projected", "approx") else "unknown"))
                     patched["deadline_type"] = d_type
                     patched["deadline_label"] = str(res.get("deadline_label") or "")
@@ -2086,7 +2103,12 @@ def main() -> int:
             if verified_batch:
                 n_ins = sb.upsert_activities(verified_batch)
                 discovered_all.extend(verified_batch)
-                log(f"  Saved {n_ins} new opportunities (exact/projected/rolling, total added this run: {len(discovered_all)}).")
+                used_m = getattr(_LLM_LOCAL, "last_model", "runware")
+                preview = ", ".join(
+                    f"{str(it.get('title') or '')[:28]} [{it.get('deadline_type')}: {it.get('deadline') or it.get('deadline_label')}]"
+                    for it in verified_batch[:3]
+                )
+                log(f"  [DISCOVER | {used_m}] +{n_ins} (total: {len(discovered_all)}) -> {preview}")
 
         cache["cursor"] = (cursor + attempts) % combos
 
