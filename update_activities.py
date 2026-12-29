@@ -146,8 +146,9 @@ DEAD_OR_PARKED_RE = re.compile(
 
 CLOSED_STAGE_RE = re.compile(
     r"(муниципальн\w+\s+этап|региональн\w+\s+этап|заключител\w+\s+этап|"
-    r"финальн\w+\s+этап|полуфинал|суперфинал|2[\-\s]?й\s+этап|3[\-\s]?й\s+этап|"
-    r"municipal\s+stage|regional\s+stage|final\s+stage|semifinal)",
+    r"финальн\w+\s+этап|полуфинал|суперфинал|второй\s+(тур|этап)|"
+    r"2[\-\s]?(й|ой)?\s*(этап|тур)|3[\-\s]?(й|ий)?\s*(этап|тур)|"
+    r"municipal\s+stage|regional\s+stage|final\s+stage|semifinal|stage\s*2|round\s*2)",
     re.IGNORECASE,
 )
 
@@ -1660,9 +1661,10 @@ def verify_url_batch(batch_items: List[Tuple[str, Dict[str, Any]]]) -> Dict[str,
         f"You are an expert student-opportunities deadline analyst. Today's exact date is {TODAY_ISO}.\n"
         f"Below is a batch of {len(compact_payload)} student olympiads, hackathons, grants, research programs, and contests.\n"
         f"IMPORTANT: Cyclic / annual projected dates and approximate/rolling schedules ARE ENCOURAGED and MUCH better than 'unknown'!\n\n"
-        f"CLASSIFICATION RULES for each item:\n"
-        f'1. "open" (deadline_type="exact"): site_text clearly states an upcoming registration deadline >= {TODAY_ISO}. Normalize ANY date format (US/EU/RU) to YYYY-MM-DD.\n'
-        f'2. "projected" (deadline_type="projected"): recurring/annual event (e.g., university olympiads like Физтех, Высшая проба, Ломоносов, Технокубок, IYMC, USACO, NASA Space Apps, etc.). If site_text shows last year\'s date OR site_text is JS-protected/empty for a known annual event, shift the typical annual deadline to the NEXT cycle >= {TODAY_ISO} and write a short Russian label like "~15 янв (ожидается)" or "~28 фев (ожидается)".\n'
+                f"CLASSIFICATION RULES for each item (STRICTLY ABOUT OPEN INITIAL REGISTRATION):\n"
+        f'CRITICAL: NEVER use the date of Stage 2 / Final / Заключительный этап (which requires passing Stage 1) and NEVER use the competition/exam date itself as the registration deadline! Only use the OPEN INITIAL REGISTRATION deadline (отборочный / 1-й этап, дедлайн подачи заявки). If Stage 1 registration for the current season has already closed and only Stage 2/Final remains, classify as "projected" for NEXT season\'s Stage 1 registration!\n'
+        f'1. "open" (deadline_type="exact"): site_text clearly states an upcoming OPEN INITIAL REGISTRATION deadline >= {TODAY_ISO} (NOT an exam date, NOT Stage 2/Final). Normalize ANY date format (US/EU/RU) to YYYY-MM-DD.\n'
+        f'2. "projected" (deadline_type="projected"): recurring/annual event (e.g., Физтех, Высшая проба, Ломоносов, Технокубок, IYMC, USACO, etc.) where Stage 1 registration is closed/past or site_text is JS-protected/empty. Shift the typical annual OPEN REGISTRATION deadline to the NEXT cycle >= {TODAY_ISO} and write a short Russian label like "~15 ноя (ожидается)" or "~28 фев (ожидается)".\n'
         f'3. "approx" (deadline_type="approx"): seasonal/approximate timeframe (e.g. "весной 2027", "в конце февраля", "осенью 2027") — set deadline_label in Russian and optional approximate YYYY-MM-DD >= {TODAY_ISO}.\n'
         f'4. "rolling" (deadline_type="rolling"): year-round / continuous / ongoing / multiple monthly rounds (deadline=null, deadline_label="Круглогодично").\n'
         f'5. "closed": ONLY if explicitly a one-time past event that will never repeat (set quote="one-time discontinued").\n'
@@ -1723,6 +1725,7 @@ def discover_real_opportunities(
     ev_type: str,
     existing_keys: Set[str],
     existing_titles: Set[str],
+    existing_urls: Set[str],
     count: int = 22,
 ) -> List[Dict[str, Any]]:
     horizon_iso = (TODAY + datetime.timedelta(days=300)).isoformat()
@@ -1757,7 +1760,7 @@ def discover_real_opportunities(
         f"APPROXIMATE windows (deadlineMode='approx', approxDeadlineRu='весной 2027' / 'в конце февраля'), "
         f"and ROLLING year-round programs/contests (deadlineMode='rolling', deadline=null, approxDeadlineRu='Круглогодично').\n"
         f"2. Every event MUST have a real official organizer URL (never invent fake domains).\n"
-        f"3. Do NOT include blocked organizations or closed continuation stages (муниципальный/региональный/заключительный этап).\n"
+        f"3. Do NOT include blocked organizations, closed continuation stages (2-й тур/заключительный/финальный этап), or duplicate sub-tracks of the same event (e.g. only ONE entry per olympiad/URL). ALWAYS use the OPEN INITIAL REGISTRATION deadline, NEVER the competition/exam date!\n"
         f"4. {city_rule}\n"
         f'5. Format must be "Онлайн" or "Офлайн". Return ONLY a valid JSON array.\n\n'
         f"Keys: title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn, "
@@ -1784,11 +1787,14 @@ def discover_real_opportunities(
 
         norm_key = make_stable_id(url, title)
         t_key = normalize_title_key(title)
-        if norm_key in existing_keys or (t_key and t_key in existing_titles):
+        u_norm = normalize_url(url)
+        if norm_key in existing_keys or (t_key and t_key in existing_titles) or (u_norm and u_norm in existing_urls):
             continue
         existing_keys.add(norm_key)
         if t_key:
             existing_titles.add(t_key)
+        if u_norm:
+            existing_urls.add(u_norm)
 
         mode = normalize_deadline_mode(raw.get("deadlineMode"))
         dl_raw = str(raw.get("deadline") or "").strip()[:10]
@@ -2014,11 +2020,15 @@ def main() -> int:
     existing_by_id: Dict[str, Dict[str, Any]] = {str(r["id"]): r for r in existing_rows if r.get("id")}
     existing_keys: Set[str] = set(existing_by_id.keys())
     existing_titles: Set[str] = set()
+    existing_urls: Set[str] = set()
     for r in existing_rows:
         existing_keys.add(make_stable_id(r.get("url", ""), r.get("title", "")))
         tk = normalize_title_key(r.get("title", ""))
         if tk:
             existing_titles.add(tk)
+        un = normalize_url(r.get("url", ""))
+        if un:
+            existing_urls.add(un)
 
     seeds_to_add = [s for s in FLAGSHIP_SEEDS if s["id"] not in existing_by_id]
     if seeds_to_add:
@@ -2213,7 +2223,7 @@ def main() -> int:
             log(f"Discovering: {subj_ru} | {reg_ru} | {kind_ru} ...")
             batch = discover_real_opportunities(
                 subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type,
-                existing_keys, existing_titles, count=22,
+                existing_keys, existing_titles, existing_urls, count=22,
             )
             attempts += 1
 
