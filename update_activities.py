@@ -68,8 +68,9 @@ MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "600"))
 MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "300"))
 MAX_RUN_MINUTES = int(os.environ.get("MAX_RUN_MINUTES", "50"))
 VERIFY_BATCH_SIZE = int(os.environ.get("VERIFY_BATCH_SIZE", "15"))
-RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "10"))
-SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "3"))
+RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "14"))
+CYCLIC_RECHECK_DAYS = int(os.environ.get("CYCLIC_RECHECK_DAYS", "90"))
+SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "7"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
 CONCURRENCY = int(os.environ.get("CONCURRENCY", "16"))
@@ -1887,50 +1888,57 @@ def discover_real_opportunities(
 # MAIN PIPELINE
 # =============================================================================
 def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[bool, int]:
-    """Return (should_verify, priority_score). Auto-upgrades pre-v4 unknown/closed rows."""
+    """
+    Verify each deadline ONCE and do not re-check on every run:
+    - Trusts Supabase's own verified_at / deadline_type even if local cache is empty.
+    - Exact upcoming deadlines: recheck at most once per RECHECK_DAYS (14d), or if expired.
+    - Rolling / projected / approx deadlines: recheck only once per CYCLIC_RECHECK_DAYS (90d).
+    - Never-verified or unknown rows: check with high priority.
+    """
     if FORCE_RECHECK:
         return True, 100
     u_key = normalize_url(row.get("url", ""))
     if not u_key:
         return False, 0
 
-    entry = url_cache.get(u_key)
-    dl = str(row.get("deadline") or "").strip()
+    entry = url_cache.get(u_key) or {}
+    dl = str(row.get("deadline") or "").strip()[:10]
     row_mode = normalize_deadline_mode(row.get("deadline_type") or row.get("deadline_mode") or row.get("deadlineMode"))
     row_st = str(row.get("deadline_status") or row.get("deadlineStatus") or "").lower()
 
-    if not entry or not entry.get("verified_at"):
+    # Take the most recent verified_at from either Supabase row or local cache
+    row_ver_at = str(row.get("deadline_verified_at") or row.get("verified_at") or row.get("verifiedAt") or "")[:10]
+    cache_ver_at = str(entry.get("verified_at") or "")[:10]
+    last_ver_str = max(row_ver_at, cache_ver_at) if (is_valid_iso_date(row_ver_at) or is_valid_iso_date(cache_ver_at)) else ""
+
+    # Never verified at all -> check now
+    if not last_ver_str:
         return True, 95
 
-    entry_ver = int(entry.get("v") or 1)
-    entry_method = str(entry.get("method") or "")
-    if entry_ver < CACHE_SCHEMA_VER:
-        if entry.get("status") == "unknown" or row_mode == "unknown":
-            return True, 98
-        if entry.get("status") == "closed" and not entry_method.startswith(("http_404", "http_410", "dead_or_parked")):
-            return True, 96
-
     try:
-        last_dt = datetime.date.fromisoformat(str(entry["verified_at"])[:10])
-        age_days = (TODAY - last_dt).days
+        age_days = (TODAY - datetime.date.fromisoformat(last_ver_str)).days
     except Exception:
-        return True, 85
+        return True, 90
 
-    if row_mode == "unknown" or entry.get("status") == "unknown":
-        return (age_days >= 3), 80
+    # Permanently dead (404/410/parked) -> never recheck for 180 days
+    entry_method = str(entry.get("method") or "")
+    if (row_st in ("closed", "expired") or row_mode == "expired") and entry_method.startswith(("http_404", "http_410", "dead_or_parked")):
+        return (age_days >= 180), 10
 
+    # Already has a valid rolling / projected / approx deadline -> do NOT re-check for 90 days!
     if row_mode in ("rolling", "projected", "approx") or row_st in ("rolling", "projected", "approx"):
+        return (age_days >= CYCLIC_RECHECK_DAYS), 25
+
+    # Already has a valid future exact deadline -> do NOT re-check for RECHECK_DAYS (14 days)
+    if is_valid_iso_date(dl) and dl >= TODAY_ISO:
         return (age_days >= RECHECK_DAYS), 40
 
-    if is_valid_iso_date(dl):
-        days_left = (datetime.date.fromisoformat(dl) - TODAY).days
-        if 0 <= days_left <= 14:
-            return (age_days >= SOON_RECHECK_DAYS), 85
-        if days_left < 0:
-            return (age_days >= 3), 75
+    # Exact deadline has passed -> re-check to shift to next annual cycle
+    if is_valid_iso_date(dl) and dl < TODAY_ISO:
+        return (age_days >= SOON_RECHECK_DAYS), 80
 
-    return (age_days >= RECHECK_DAYS), 50
-
+    # Unknown status -> re-check only if older than 7 days (avoid burning calls every single day)
+    return (age_days >= SOON_RECHECK_DAYS), 70
 
 def is_active_dated(r: Dict[str, Any]) -> bool:
     st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
@@ -2022,6 +2030,16 @@ def main() -> int:
     og_hints_by_id: Dict[str, str] = {}
     covers_done_total = 0
 
+    # Track all permanent covers already assigned in Supabase to prevent any duplicate cover URLs
+    cover_url_owners: Dict[str, str] = {}
+    for _r in existing_rows:
+        _rid = str(_r.get("id") or "")
+        _img = str(_r.get("image") or _r.get("cover_url") or _r.get("og_image") or "").strip()
+        if _rid and is_permanent_nexup_cover(_img):
+            if _img not in cover_url_owners:
+                cover_url_owners[_img] = _rid
+                cover_cache[_rid] = _img
+
     def _run_cover_generation(limit_count: int, label: str) -> int:
         if limit_count <= 0 or not sb.storage_ready or time_budget_exceeded(reserve_minutes=3.0):
             return 0
@@ -2031,8 +2049,9 @@ def main() -> int:
         for row in existing_by_id.values():
             if not is_active_dated(row):
                 continue
+            rid_c = str(row.get("id") or "")
             cur_img = str(row.get("image") or row.get("cover_url") or row.get("og_image") or "").strip()
-            if not FORCE_REGEN_COVERS and is_permanent_nexup_cover(cur_img):
+            if not FORCE_REGEN_COVERS and is_permanent_nexup_cover(cur_img) and cover_url_owners.get(cur_img, rid_c) == rid_c:
                 continue
             cover_candidates.append(row)
 
@@ -2052,6 +2071,8 @@ def main() -> int:
             new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, og_hint_url=og_hint)
             if not new_url:
                 return None
+            with _COVER_LOCK:
+                cover_url_owners[new_url] = rid
             patched = dict(row)
             patched["image"] = new_url
             patched["cover_url"] = new_url
