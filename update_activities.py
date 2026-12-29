@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
 """
-NexUp 100% Runware-Powered Opportunity Verifier, Discovery & Cover Generator
-=============================================================================
-1. Reads all existing activities from Supabase (paginated, no 1,000-row cap).
-2. Generates unique, photorealistic documentary cover images via Runware API
-   (FLUX.1 [schnell]) and uploads them permanently to Supabase Storage (`covers`).
-3. Crawls each organizer's official website + up to 4 /dates /apply /сроки subpages.
-4. Uses Runware LLMs (/v1/chat/completions) + free live web search (Bing RSS / DuckDuckGo)
-   to verify real current-season deadlines and discover new opportunities —
-   100% on your Runware balance, ZERO Google AI Studio / Gemini 429 limits!
-5. Persists verified state and cover deduplication in verification_cache.json + Supabase.
+NexUp v4 — Ultra-Fast Batch Runware Verifier, Cyclic Deadline Engine & Discovery
+================================================================================
+Key optimizations in v4:
+1. BATCH LLM VERIFICATION (15 events per 1 LLM request -> 15x fewer Runware API
+   calls, virtually eliminates HTTP 429 storms, verifies 600+ URLs in minutes).
+2. CYCLIC & FLEXIBLE DEADLINES: cleanly supports exact, projected (annual cycle
+   shifted forward), approx (seasonal/monthly), and rolling (year-round).
+   Recurring olympiads/contests are NEVER dropped as expired/unknown just because
+   the exact next-season day isn't published yet.
+3. INCREMENTAL FLUSH + TIME BUDGET GUARD: saves verified rows & cache after EVERY
+   batch and exits cleanly before GitHub Actions timeout so progress is NEVER lost.
+4. BALANCED REGIONS + ZERO MOSCOW BIAS: rotates regions on every discovery step
+   and clears `city` on all online events.
+5. REAL-TIME PROGRESS LOGS: shows active LLM model, deadline type & date/label
+   for every verified and discovered opportunity.
 """
 
 import concurrent.futures
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
-import random
 import re
 import sys
 import threading
@@ -41,6 +46,9 @@ warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 # =============================================================================
 # CONFIGURATION (from GitHub Secrets / Environment Variables)
 # =============================================================================
+RUN_START_TS = time.time()
+CACHE_SCHEMA_VER = 4
+
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 RUNWARE_API_KEY = os.environ.get("RUNWARE_API_KEY", "").strip()
 RUNWARE_MODEL = os.environ.get("RUNWARE_MODEL", "runware:100@1").strip()
@@ -55,19 +63,21 @@ SUPABASE_SERVICE_KEY = (
 
 COVERS_BUCKET = os.environ.get("COVERS_BUCKET", "covers").strip()
 TARGET_ACTIVE_COUNT = int(os.environ.get("TARGET_ACTIVE_COUNT", "3000"))
-MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "350"))
-MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "500"))
+MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "600"))
+MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "600"))
 MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "300"))
-RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "7"))
-SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "2"))
+MAX_RUN_MINUTES = int(os.environ.get("MAX_RUN_MINUTES", "50"))
+VERIFY_BATCH_SIZE = int(os.environ.get("VERIFY_BATCH_SIZE", "15"))
+RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "10"))
+SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "3"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
-CONCURRENCY = int(os.environ.get("CONCURRENCY", "12"))
+CONCURRENCY = int(os.environ.get("CONCURRENCY", "16"))
 LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "2"))
-COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
+COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "8"))
+LLM_MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL", "1.1"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
-# Verified fast, low-cost LLMs on Runware's OpenAI-compatible /v1/chat/completions endpoint
 RUNWARE_LLM_MODELS = (
     [RUNWARE_LLM_MODEL_OVERRIDE] if RUNWARE_LLM_MODEL_OVERRIDE else []
 ) + [
@@ -92,6 +102,8 @@ _LAST_SEARCH_TS = 0.0
 TODAY = datetime.datetime.now(datetime.timezone.utc).date()
 TODAY_ISO = TODAY.isoformat()
 
+RU_MONTHS_SHORT = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
+
 HTTP_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -111,7 +123,7 @@ DATE_LINK_KEYWORDS = (
 
 DATE_SNIPPET_RE = re.compile(
     r"(deadline|due\s+date|apply\s+by|closes?\s+on|closing\s+date|registration|"
-    r"submissions?\s+(open|close|due)|mission\s+complete|applications?\s+(open|close|closed)|"
+    r"submissions?\s+(open|close|due)|applications?\s+(open|close|closed)|"
     r"дедлайн|при[её]м\s+заявок|регистрац|срок[иа]?|график|этап|завершен|закрыт|"
     r"202[5-9]|january|february|march|april|may|june|july|august|september|october|november|december|"
     r"январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)",
@@ -217,15 +229,15 @@ SUBJECTS_66 = [
     ("Музыка", "Music", "Humanities"),
 ]
 
-# Rebalanced regions: strong focus on Russia, Kazakhstan, Ukraine + Global Online
+# Balanced regions — rotated on EVERY single discovery call (no Moscow overload!)
 DISCOVERY_REGIONS = [
-    ("Россия", "Russia (National & University Olympiads, Hackathons, Grants)", "Национальный"),
-    ("Россия — Москва и Санкт-Петербург", "Russia (Moscow & Saint Petersburg Offline/Hybrid)", "Городской"),
-    ("Россия — регионы (Казань, Новосибирск, Екатеринбург, Сочи, Нижний Новгород)", "Russia (Regional Cities)", "Городской"),
-    ("Казахстан", "Kazakhstan (Astana, Almaty & National)", "Национальный"),
-    ("Украина", "Ukraine (Kyiv, Lviv & National)", "Национальный"),
     ("Международный онлайн", "Global Online (Open Worldwide)", "Международный"),
-    ("США и Европа (международные)", "USA & Europe International Programs", "Международный"),
+    ("Россия — регионы (Казань, Новосибирск, Екатеринбург, Нижний Новгород, Томск, Сочи, Самара, Уфа, Владивосток)", "Russia Regional Cities (NOT Moscow)", "Городской"),
+    ("Казахстан", "Kazakhstan (Astana, Almaty, Shymkent & National)", "Национальный"),
+    ("Украина", "Ukraine (Kyiv, Lviv, Kharkiv, Odesa & National)", "Национальный"),
+    ("США и Европа (международные)", "USA & Europe International Programs Open Worldwide", "Международный"),
+    ("Россия", "Russia All-Russian & University Online Programs", "Национальный"),
+    ("Россия — Санкт-Петербург и Москва", "Saint Petersburg & Moscow Offline/Hybrid", "Городской"),
 ]
 
 DISCOVERY_TYPES = [
@@ -236,7 +248,7 @@ DISCOVERY_TYPES = [
     ("Программа", "Образовательные программы"),
 ]
 
-# Expanded Flagship Real Seeds (Russia, Kazakhstan, Ukraine & Global)
+# Flagship Real Seeds (online events cleanly have city="" so they don't skew Moscow)
 FLAGSHIP_SEEDS = [
     {"id": "act-global-1", "title": "Математический турнир Гарварда и MIT (HMMT)", "titleEn": "Harvard-MIT Mathematics Tournament (HMMT)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "США", "city": "Кембридж (США)", "organizer": "Гарвардский университет и MIT", "url": "https://www.hmmt.co/"},
     {"id": "act-global-2", "title": "Конкурс академических статей Гарварда (Harvard International Review)", "titleEn": "Harvard International Review Academic Writing Contest", "type": "Конкурс", "subject": "Научное письмо", "category": "Humanities", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Гарвардский университет", "url": "https://hir.harvard.edu/contest/"},
@@ -258,34 +270,41 @@ FLAGSHIP_SEEDS = [
     {"id": "act-global-62", "title": "Международный IT-конкурс для девушек Technovation Girls", "titleEn": "Technovation Girls Global Tech Challenge", "type": "Хакатон", "subject": "Программирование", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Technovation", "url": "https://technovationchallenge.org/"},
     {"id": "act-global-63", "title": "Международный инженерно-предпринимательский конкурс Conrad Challenge", "titleEn": "Conrad Challenge Innovation Competition", "type": "Конкурс", "subject": "Инженерия", "category": "STEM", "level": "Международный", "format": "Онлайн", "country": "", "city": "", "organizer": "Conrad Foundation", "url": "https://www.conradchallenge.org/"},
     {"id": "act-cross-2", "title": "Всероссийский конкурс научно-исследовательских работ «Высший пилотаж»", "titleEn": "Higher Flight National Student Research Contest (HSE)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "НИУ ВШЭ", "url": "https://olymp.hse.ru/projects"},
-    {"id": "act-cross-3", "title": "Всероссийский конкурс научно-технологических проектов «Большие вызовы»", "titleEn": "Big Challenges Project Contest (Sirius)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Сочи", "organizer": "Образовательный центр «Сириус»", "url": "https://konkurs.sochisirius.ru"},
-    {"id": "act-ru-1", "title": "Всероссийская олимпиада школьников «Высшая проба»", "titleEn": "HSE Higher Probe Olympiad", "type": "Олимпиада", "subject": "Экономика", "category": "Social Sciences", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "НИУ ВШЭ", "url": "https://olymp.hse.ru/mmo/"},
-    {"id": "act-ru-2", "title": "Олимпиада школьников «Ломоносов» (МГУ)", "titleEn": "Lomonosov Olympiad (MSU)", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МГУ имени М.В. Ломоносова", "url": "https://olymp.msu.ru/"},
-    {"id": "act-ru-3", "title": "Олимпиада школьников «Покори Воробьёвы горы!»", "titleEn": "Conquer Sparrow Hills Olympiad (MSU)", "type": "Олимпиада", "subject": "История", "category": "Humanities", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МГУ имени М.В. Ломоносова", "url": "https://pvg.mk.ru/"},
-    {"id": "act-ru-4", "title": "Олимпиада «Физтех» по физике и математике (МФТИ)", "titleEn": "Phystech Olympiad (MIPT)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МФТИ", "url": "https://olymp-online.mipt.ru/"},
+    {"id": "act-cross-3", "title": "Всероссийский конкурс научно-технологических проектов «Большие вызовы»", "titleEn": "Big Challenges Project Contest (Sirius)", "type": "Исследование", "subject": "Междисциплинарное", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "Образовательный центр «Сириус»", "url": "https://konkurs.sochisirius.ru"},
+    {"id": "act-ru-1", "title": "Всероссийская олимпиада школьников «Высшая проба»", "titleEn": "HSE Higher Probe Olympiad", "type": "Олимпиада", "subject": "Экономика", "category": "Social Sciences", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "НИУ ВШЭ", "url": "https://olymp.hse.ru/mmo/"},
+    {"id": "act-ru-2", "title": "Олимпиада школьников «Ломоносов» (МГУ)", "titleEn": "Lomonosov Olympiad (MSU)", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "МГУ имени М.В. Ломоносова", "url": "https://olymp.msu.ru/"},
+    {"id": "act-ru-3", "title": "Олимпиада школьников «Покори Воробьёвы горы!»", "titleEn": "Conquer Sparrow Hills Olympiad (MSU)", "type": "Олимпиада", "subject": "История", "category": "Humanities", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "МГУ имени М.В. Ломоносова", "url": "https://pvg.mk.ru/"},
+    {"id": "act-ru-4", "title": "Олимпиада «Физтех» по физике и математике (МФТИ)", "titleEn": "Phystech Olympiad (MIPT)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "МФТИ", "url": "https://olymp-online.mipt.ru/"},
     {"id": "act-ru-5", "title": "Национальная технологическая олимпиада (НТО)", "titleEn": "National Technological Olympiad (NTO)", "type": "Хакатон", "subject": "Искусственный интеллект", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "НТО", "url": "https://ntcontest.ru/"},
-    {"id": "act-ru-6", "title": "Открытая олимпиада школьников ИТМО", "titleEn": "ITMO Open Olympiad", "type": "Олимпиада", "subject": "Информатика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Санкт-Петербург", "organizer": "Университет ИТМО", "url": "https://olymp.itmo.ru/"},
-    {"id": "act-ru-7", "title": "Олимпиада школьников СПбГУ", "titleEn": "SPbU School Olympiad", "type": "Олимпиада", "subject": "Право", "category": "Social Sciences", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Санкт-Петербург", "organizer": "СПбГУ", "url": "https://olympiada.spbu.ru/"},
+    {"id": "act-ru-6", "title": "Открытая олимпиада школьников ИТМО", "titleEn": "ITMO Open Olympiad", "type": "Олимпиада", "subject": "Информатика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "Университет ИТМО", "url": "https://olymp.itmo.ru/"},
+    {"id": "act-ru-7", "title": "Олимпиада школьников СПбГУ", "titleEn": "SPbU School Olympiad", "type": "Олимпиада", "subject": "Юриспруденция", "category": "Social Sciences", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "СПбГУ", "url": "https://olympiada.spbu.ru/"},
     {"id": "act-ru-8", "title": "Всесибирская открытая олимпиада школьников (НГУ)", "titleEn": "All-Siberian Open Olympiad (NSU)", "type": "Олимпиада", "subject": "Химия", "category": "STEM", "level": "Национальный", "format": "Офлайн", "country": "Россия", "city": "Новосибирск", "organizer": "НГУ", "url": "https://sesc.nsu.ru/olymp-vsesib/"},
     {"id": "act-ru-9", "title": "Московская олимпиада школьников (МОШ)", "titleEn": "Moscow School Olympiad", "type": "Олимпиада", "subject": "Астрономия", "category": "STEM", "level": "Городской", "format": "Офлайн", "country": "Россия", "city": "Москва", "organizer": "ЦПМ Москвы", "url": "https://mos.olimpiada.ru/"},
-    {"id": "act-ru-10", "title": "Олимпиада по программированию «Технокубок»", "titleEn": "Technocup Programming Olympiad", "type": "Олимпиада", "subject": "Программирование", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "VK / МГТУ / МФТИ", "url": "https://technocup.mail.ru/"},
-    {"id": "act-ru-11", "title": "Олимпиада школьников «Шаг в будущее» (МГТУ им. Баумана)", "titleEn": "Step into the Future Engineering Olympiad", "type": "Исследование", "subject": "Инженерия", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "Москва", "organizer": "МГТУ им. Н.Э. Баумана", "url": "https://olymp.bmstu.ru/"},
-    {"id": "act-kz-1", "title": "Республиканские олимпиады и конкурсы РНПЦ «Дарын»", "titleEn": "Daryn Republican Olympiads (Kazakhstan)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Казахстан", "city": "Астана", "organizer": "РНПЦ «Дарын»", "url": "https://daryn.kz/"},
+    {"id": "act-ru-10", "title": "Олимпиада по программированию «Технокубок»", "titleEn": "Technocup Programming Olympiad", "type": "Олимпиада", "subject": "Программирование", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "VK / МГТУ / МФТИ", "url": "https://technocup.mail.ru/"},
+    {"id": "act-ru-11", "title": "Олимпиада школьников «Шаг в будущее» (МГТУ им. Баумана)", "titleEn": "Step into the Future Engineering Olympiad", "type": "Исследование", "subject": "Инженерия", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Россия", "city": "", "organizer": "МГТУ им. Н.Э. Баумана", "url": "https://olymp.bmstu.ru/"},
+    {"id": "act-kz-1", "title": "Республиканские олимпиады и конкурсы РНПЦ «Дарын»", "titleEn": "Daryn Republican Olympiads (Kazakhstan)", "type": "Олимпиада", "subject": "Математика", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Казахстан", "city": "", "organizer": "РНПЦ «Дарын»", "url": "https://daryn.kz/"},
     {"id": "act-kz-2", "title": "Международная Жаутыковская олимпиада (IZhO, Алматы)", "titleEn": "International Zhautykov Olympiad (IZhO)", "type": "Олимпиада", "subject": "Физика", "category": "STEM", "level": "Международный", "format": "Офлайн", "country": "Казахстан", "city": "Алматы", "organizer": "РФМШ / Дарын", "url": "https://izho.kz/"},
-    {"id": "act-kz-3", "title": "Олимпиады и хакатоны Astana Hub", "titleEn": "Astana Hub Tech Contests & Hackathons", "type": "Хакатон", "subject": "Предпринимательство", "category": "Business", "level": "Национальный", "format": "Онлайн", "country": "Казахстан", "city": "Астана", "organizer": "Astana Hub", "url": "https://astanahub.com/ru/events/"},
-    {"id": "act-ua-1", "title": "Всеукраинский конкурс-защита научных работ МАН Украины", "titleEn": "Junior Academy of Sciences of Ukraine Research Contest", "type": "Исследование", "subject": "Биология", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Украина", "city": "Киев", "organizer": "МАН Украины", "url": "https://man.gov.ua/competitions"},
+    {"id": "act-kz-3", "title": "Олимпиады и хакатоны Astana Hub", "titleEn": "Astana Hub Tech Contests & Hackathons", "type": "Хакатон", "subject": "Предпринимательство", "category": "Business", "level": "Национальный", "format": "Онлайн", "country": "Казахстан", "city": "", "organizer": "Astana Hub", "url": "https://astanahub.com/ru/"},
+    {"id": "act-ua-1", "title": "Всеукраинский конкурс-защита научных работ МАН Украины", "titleEn": "Junior Academy of Sciences of Ukraine Research Contest", "type": "Исследование", "subject": "Биология", "category": "STEM", "level": "Национальный", "format": "Онлайн", "country": "Украина", "city": "", "organizer": "МАН Украины", "url": "https://man.gov.ua/competitions"},
 ]
 
 
 # =============================================================================
-# UTILITIES
+# UTILITIES & TIME BUDGET
 # =============================================================================
+def elapsed_minutes() -> float:
+    return (time.time() - RUN_START_TS) / 60.0
+
+
+def time_budget_exceeded(reserve_minutes: float = 4.0) -> bool:
+    return elapsed_minutes() >= max(5.0, MAX_RUN_MINUTES - reserve_minutes)
+
+
 def log(msg: str) -> None:
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S")
-    print(f"[{ts}] {msg}", flush=True)
+    el = int(time.time() - RUN_START_TS)
+    print(f"[{ts} | {el // 60}m{el % 60:02d}s] {msg}", flush=True)
 
-
-import ipaddress
 
 def is_safe_public_url(url: str) -> bool:
     """Prevent SSRF: allow only http/https URLs pointing to public, non-private hosts."""
@@ -295,7 +314,7 @@ def is_safe_public_url(url: str) -> bool:
     try:
         parsed = urllib.parse.urlsplit(u)
         host = (parsed.hostname or "").strip().lower()
-        if not host or host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.endswith(".local") or host.endswith(".internal"):
+        if not host or host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.endswith((".local", ".internal")):
             return False
         try:
             ip = ipaddress.ip_address(host)
@@ -327,6 +346,10 @@ def normalize_url(url: str) -> str:
         return u.lower().rstrip("/")
 
 
+def normalize_title_key(title: str) -> str:
+    return re.sub(r"[^a-zа-яё0-9]+", "", str(title or "").lower())[:70]
+
+
 def is_valid_iso_date(val: Any) -> bool:
     if not val or not isinstance(val, str):
         return False
@@ -340,8 +363,35 @@ def is_valid_iso_date(val: Any) -> bool:
         return False
 
 
+def shift_date_to_upcoming_cycle(iso_date: str) -> Optional[str]:
+    """Shift a past ISO date forward by whole years until >= TODAY_ISO (handles Feb 29 safely)."""
+    if not is_valid_iso_date(iso_date):
+        return None
+    try:
+        d = datetime.date.fromisoformat(iso_date[:10])
+        while d < TODAY:
+            next_y = d.year + 1
+            try:
+                d = d.replace(year=next_y)
+            except ValueError:
+                d = datetime.date(next_y, 2, 28)
+        return d.isoformat()
+    except Exception:
+        return None
+
+
+def format_ru_projected_label(iso_date: Optional[str]) -> str:
+    if iso_date and is_valid_iso_date(iso_date):
+        try:
+            d = datetime.date.fromisoformat(iso_date[:10])
+            return f"~{d.day} {RU_MONTHS_SHORT[d.month - 1]} (ожидается)"
+        except Exception:
+            pass
+    return "Ежегодно (ожидается)"
+
+
 def make_stable_id(url: str, title: str) -> str:
-    key = f"{normalize_url(url)}|{re.sub(r'[^a-zа-яё0-9]+', '', (title or '').lower())[:60]}"
+    key = f"{normalize_url(url)}|{normalize_title_key(title)[:60]}"
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
     return f"live_{digest}"
 
@@ -1042,7 +1092,7 @@ def ensure_cover_for_row(
 # =============================================================================
 # LIVE ORGANIZER WEBSITE CRAWLER (MAIN PAGE + UP TO 4 DEADLINE SUBPAGES)
 # =============================================================================
-def fetch_url_html(url: str, timeout: int = 12) -> Tuple[int, str, str]:
+def fetch_url_html(url: str, timeout: int = 8) -> Tuple[int, str, str]:
     """Fetch HTML cleanly; gracefully retries without SSL verify for legacy .ru cert chains."""
     if not is_safe_public_url(url):
         return 0, "", ""
@@ -1152,7 +1202,7 @@ def extract_clean_text_and_sublinks(html: str, base_url: str) -> Tuple[str, List
             scored_links.append((score, abs_url))
 
     scored_links.sort(key=lambda x: x[0], reverse=True)
-    top_sublinks = [u for _, u in scored_links[:4]]
+    top_sublinks = [u for _, u in scored_links[:2]]
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines()]
     lines = [ln for ln in lines if len(ln) >= 3]
 
@@ -1183,7 +1233,7 @@ def crawl_organizer_site(url: str) -> Tuple[int, str, str]:
     parts = [f"[MAIN PAGE: {final_url or url}]\n{main_text}"]
 
     for sub in sublinks:
-        st_sub, html_sub, fin_sub = fetch_url_html(sub, timeout=10)
+        st_sub, html_sub, fin_sub = fetch_url_html(sub, timeout=7)
         if st_sub == 200 and html_sub:
             if not og_img:
                 og_img = extract_og_image_from_html(html_sub, fin_sub or sub)
@@ -1191,8 +1241,9 @@ def crawl_organizer_site(url: str) -> Tuple[int, str, str]:
             if sub_text:
                 parts.append(f"\n[SUBPAGE: {fin_sub or sub}]\n{sub_text[:3500]}")
 
-    combined = "\n".join(parts)[:16000]
+    combined = "\n".join(parts)[:8000]
     return status, combined, og_img
+
 
 
 # =============================================================================
@@ -1227,7 +1278,7 @@ def _search_bing_rss(query: str, max_results: int = 8) -> List[Dict[str, str]]:
             "https://www.bing.com/search",
             params={"q": query, "format": "rss", "count": str(max_results)},
             headers=HTTP_HEADERS,
-            timeout=12,
+            timeout=8,
         )
         if not r.ok or "<item>" not in r.text:
             return out
@@ -1251,7 +1302,7 @@ def _search_ddg_html(query: str, max_results: int = 8) -> List[Dict[str, str]]:
             "https://html.duckduckgo.com/html/",
             data={"q": query},
             headers={**HTTP_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
-            timeout=12,
+            timeout=8,
         )
         if not r.ok or not r.text:
             return out
@@ -1282,7 +1333,7 @@ def web_search_snippets(query: str, max_results: int = 8) -> List[Dict[str, str]
     """Polite rate-limited free web search (Bing RSS primary, DuckDuckGo HTML fallback)."""
     global _LAST_SEARCH_TS
     with _SEARCH_LOCK:
-        gap = 0.55 - (time.time() - _LAST_SEARCH_TS)
+        gap = 0.35 - (time.time() - _LAST_SEARCH_TS)
         if gap > 0:
             time.sleep(gap)
         _LAST_SEARCH_TS = time.time()
@@ -1309,356 +1360,356 @@ def format_search_results(results: List[Dict[str, str]]) -> str:
 def call_runware_llm(
     prompt: str,
     expect_json: bool = True,
-    max_tokens: int = 800,
+    max_tokens: int = 2400,
     max_retries: int = 2,
 ) -> Tuple[bool, Any]:
-    """Call Runware's OpenAI-compatible LLM endpoint (/v1/chat/completions) using your Runware balance."""
-    global _RUNWARE_OUT_OF_CREDITS
+    """Call Runware's OpenAI-compatible LLM endpoint with smart pacing & exact cooldown recovery."""
+    global _RUNWARE_OUT_OF_CREDITS, _LAST_LLM_TS
     if not RUNWARE_API_KEY or _RUNWARE_OUT_OF_CREDITS:
         return False, None
 
-    now = time.time()
-    with _LLM_LOCK:
-        candidates = [m for m in RUNWARE_LLM_MODELS if m not in _RW_LLM_DISABLED]
-        ready = [m for m in candidates if now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
-        cooling = [m for m in candidates if now < _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
-        cooling.sort(key=lambda m: _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0))
-    ordered = ready + cooling
-    if not ordered:
-        return False, None
-
-    endpoint = "https://api.runware.ai/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {RUNWARE_API_KEY}",
-        "Content-Type": "application/json",
-    }
-
-    for model in ordered:
+    for outer_round in range(2):
         now = time.time()
         with _LLM_LOCK:
-            if model in _RW_LLM_DISABLED:
-                continue
-            cd_until = _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0)
-        if now < cd_until:
-            with _LLM_LOCK:
-                any_ready = any(
-                    (m not in _RW_LLM_DISABLED and now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0))
-                    for m in RUNWARE_LLM_MODELS
-                )
-            if any_ready:
-                continue
-            time.sleep(min(5.0, cd_until - now))
+            candidates = [m for m in RUNWARE_LLM_MODELS if m not in _RW_LLM_DISABLED]
+            ready = [m for m in candidates if now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
+            cooling = [m for m in candidates if now < _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
+            cooling.sort(key=lambda m: _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0))
 
-        body: Dict[str, Any] = {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.1,
-            "max_tokens": max_tokens,
+        if not candidates:
+            return False, None
+
+        if not ready and cooling:
+            earliest = cooling[0]
+            with _LLM_LOCK:
+                wait_cd = max(1.0, _RW_LLM_COOLDOWN_UNTIL.get(earliest, now) - time.time() + 0.5)
+            sleep_s = min(35.0, wait_cd)
+            log(f"All Runware LLM models cooling down -> waiting {sleep_s:.1f}s for {earliest}...")
+            time.sleep(sleep_s)
+            ordered = cooling
+        else:
+            ordered = ready + cooling
+
+        endpoint = "https://api.runware.ai/v1/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {RUNWARE_API_KEY}",
+            "Content-Type": "application/json",
         }
 
-        for attempt in range(max_retries):
-            with _LLM_SEM:
-                global _LAST_LLM_TS
-                with _LLM_LOCK:
-                    wait_s = 0.65 - (time.time() - _LAST_LLM_TS)
-                    if wait_s > 0:
-                        time.sleep(wait_s)
-                    _LAST_LLM_TS = time.time()
-                try:
-                    r = requests.post(endpoint, headers=headers, json=body, timeout=55)
-                except Exception:
-                    time.sleep(1.2)
+        for model in ordered:
+            now = time.time()
+            with _LLM_LOCK:
+                if model in _RW_LLM_DISABLED:
                     continue
-
-            if r.status_code == 400 and ("insufficient" in r.text.lower() or "balance" in r.text.lower()):
-                _RUNWARE_OUT_OF_CREDITS = True
-                log("Runware LLM: insufficient balance — stopping LLM calls.")
-                return False, None
-
-            if r.status_code in (400, 404):
-                with _LLM_LOCK:
-                    _RW_LLM_DISABLED.add(model)
-                log(f"Runware LLM {model} HTTP {r.status_code} ({r.text[:120]}) -> permanently skipping for this run")
-                break
-
-            if r.status_code in (429, 503):
-                should_log = False
-                with _LLM_LOCK:
-                    prev_cd = _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0)
-                    now_ts = time.time()
-                    if now_ts >= prev_cd:
-                        should_log = True
-                    _RW_LLM_COOLDOWN_UNTIL[model] = now_ts + 30.0
-                if should_log:
-                    log(f"Runware LLM {model} HTTP {r.status_code} -> switching model for 30s")
-                break
-
-            if not r.ok:
-                if attempt == max_retries - 1:
-                    log(f"Runware LLM {model} HTTP {r.status_code}: {r.text[:140]}")
-                    break
-                time.sleep(1.2)
+                cd_until = _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0)
+            if now < cd_until:
                 continue
 
-            try:
-                data = r.json()
-                choices = data.get("choices") or []
-                if not choices:
+            body: Dict[str, Any] = {
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.15,
+                "max_tokens": max_tokens,
+            }
+
+            for attempt in range(max_retries):
+                with _LLM_SEM:
+                    with _LLM_LOCK:
+                        wait_s = LLM_MIN_INTERVAL - (time.time() - _LAST_LLM_TS)
+                        if wait_s > 0:
+                            time.sleep(wait_s)
+                        _LAST_LLM_TS = time.time()
+                    try:
+                        r = requests.post(endpoint, headers=headers, json=body, timeout=65)
+                    except Exception:
+                        time.sleep(1.5)
+                        continue
+
+                if r.status_code == 400 and ("insufficient" in r.text.lower() or "balance" in r.text.lower()):
+                    _RUNWARE_OUT_OF_CREDITS = True
+                    log("Runware LLM: insufficient balance — stopping LLM calls.")
+                    return False, None
+
+                if r.status_code in (400, 404):
+                    with _LLM_LOCK:
+                        _RW_LLM_DISABLED.add(model)
+                    log(f"Runware LLM {model} HTTP {r.status_code} ({r.text[:120]}) -> disabling for this run")
                     break
-                msg = choices[0].get("message") or {}
-                txt = str(msg.get("content") or "").strip()
-                if not txt:
+
+                if r.status_code in (429, 503):
+                    should_log = False
+                    with _LLM_LOCK:
+                        now_ts = time.time()
+                        if now_ts >= _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0):
+                            should_log = True
+                        _RW_LLM_COOLDOWN_UNTIL[model] = now_ts + 30.0
+                    if should_log:
+                        log(f"Runware LLM {model} HTTP {r.status_code} -> cooldown 30s")
                     break
-                _LLM_LOCAL.last_model = model
-                if expect_json:
-                    parsed = extract_json_block(txt)
-                    if parsed is not None:
-                        return True, parsed
-                else:
-                    return True, txt
-            except Exception:
-                time.sleep(0.8)
+
+                if not r.ok:
+                    if attempt == max_retries - 1:
+                        log(f"Runware LLM {model} HTTP {r.status_code}: {r.text[:140]}")
+                        break
+                    time.sleep(1.5)
+                    continue
+
+                try:
+                    data = r.json()
+                    choices = data.get("choices") or []
+                    if not choices:
+                        break
+                    msg = choices[0].get("message") or {}
+                    txt = str(msg.get("content") or "").strip()
+                    if not txt:
+                        break
+                    _LLM_LOCAL.last_model = model
+                    if expect_json:
+                        parsed = extract_json_block(txt)
+                        if parsed is not None:
+                            return True, parsed
+                    else:
+                        return True, txt
+                except Exception:
+                    time.sleep(1.0)
     return False, None
 
 
 # =============================================================================
-# AI DEADLINE VERIFICATION (DIRECT SITE + SEARCH GROUNDING FALLBACK)
+# BATCH CYCLIC DEADLINE VERIFIER (15 URLS PER 1 LLM CALL!)
 # =============================================================================
-def _parse_verified_llm_result(res: Dict[str, Any], og_img: str, method: str) -> Optional[Dict[str, Any]]:
+def normalize_deadline_mode(val: Any) -> str:
+    s = str(val or "").strip().lower()
+    if s in ("rolling", "year_round", "year-round", "always", "ongoing", "круглогодично"):
+        return "rolling"
+    if s in ("approx", "approximate", "period", "season", "примерно", "приблизительно"):
+        return "approx"
+    if s in ("projected", "estimated", "expected", "cyclic", "annual", "ожидается", "предполагаемый"):
+        return "projected"
+    if s in ("exact", "open", "dated"):
+        return "exact"
+    if s in ("closed", "expired", "ended"):
+        return "expired"
+    return "unknown"
+
+
+def _parse_verified_llm_result(
+    res: Dict[str, Any],
+    og_img: str,
+    method: str,
+    fallback_old_dl: str = "",
+) -> Dict[str, Any]:
     st = str(res.get("status") or "").lower().strip()
     dtype = normalize_deadline_mode(res.get("deadline_type") or res.get("deadlineMode") or st)
-    dl = res.get("deadline")
-    rd = res.get("result_date")
+    dl_raw = str(res.get("deadline") or "").strip()
+    dl = dl_raw[:10] if is_valid_iso_date(dl_raw[:10]) else None
+    rd_raw = str(res.get("result_date") or "").strip()
+    valid_rd = rd_raw[:10] if is_valid_iso_date(rd_raw[:10]) else None
     label = str(res.get("deadline_label") or res.get("approxDeadlineRu") or "").strip()[:80]
     quote = str(res.get("quote") or "")[:200]
-    valid_rd = rd if is_valid_iso_date(rd) else None
+    one_time_flag = any(w in quote.lower() for w in ("discontinued", "one-time", "permanently closed", "cancelled forever"))
 
     if st == "rolling" or dtype == "rolling":
         return {
-            "ok": True,
-            "status": "rolling",
-            "deadline_type": "rolling",
-            "deadline_label": label or "Круглогодично",
-            "deadline": None,
-            "result_date": valid_rd,
-            "og_image": og_img,
-            "method": method,
-            "quote": quote,
+            "ok": True, "status": "rolling", "deadline_type": "rolling",
+            "deadline_label": label or "Круглогодично", "deadline": None,
+            "result_date": valid_rd, "og_image": og_img, "method": method, "quote": quote,
         }
 
     if st == "approx" or dtype == "approx":
+        fut_dl = dl if (dl and dl >= TODAY_ISO) else (shift_date_to_upcoming_cycle(dl) if dl else None)
         return {
-            "ok": True,
-            "status": "approx",
-            "deadline_type": "approx",
-            "deadline_label": label or "Сроки уточняются",
-            "deadline": dl if (is_valid_iso_date(dl) and dl >= TODAY_ISO) else None,
-            "result_date": valid_rd,
-            "og_image": og_img,
-            "method": method,
-            "quote": quote,
+            "ok": True, "status": "approx", "deadline_type": "approx",
+            "deadline_label": label or format_ru_projected_label(fut_dl), "deadline": fut_dl,
+            "result_date": valid_rd, "og_image": og_img, "method": method, "quote": quote,
         }
 
     if st == "projected" or dtype == "projected":
-        proj_dl = dl if (is_valid_iso_date(dl) and dl >= TODAY_ISO) else None
-        if not proj_dl and is_valid_iso_date(dl) and dl < TODAY_ISO:
-            try:
-                d_old = datetime.date.fromisoformat(dl)
-                while d_old < TODAY:
-                    d_old = d_old.replace(year=d_old.year + 1)
-                proj_dl = d_old.isoformat()
-            except Exception:
-                proj_dl = None
+        src_dl = dl or (fallback_old_dl[:10] if is_valid_iso_date(fallback_old_dl[:10]) else None)
+        proj_dl = src_dl if (src_dl and src_dl >= TODAY_ISO) else (shift_date_to_upcoming_cycle(src_dl) if src_dl else None)
         return {
-            "ok": True,
-            "status": "projected",
-            "deadline_type": "projected",
-            "deadline_label": label or (f"~{proj_dl} (ожидается)" if proj_dl else "Ежегодно (ожидается)"),
-            "deadline": proj_dl,
-            "result_date": valid_rd,
-            "og_image": og_img,
-            "method": method,
-            "quote": quote,
+            "ok": True, "status": "projected", "deadline_type": "projected",
+            "deadline_label": label or format_ru_projected_label(proj_dl), "deadline": proj_dl,
+            "result_date": valid_rd, "og_image": og_img, "method": method, "quote": quote,
         }
 
-    if st == "open" and is_valid_iso_date(dl) and dl >= TODAY_ISO:
+    if st == "open" or dtype == "exact":
+        if dl and dl >= TODAY_ISO:
+            return {
+                "ok": True, "status": "open", "deadline_type": "exact",
+                "deadline_label": label, "deadline": dl,
+                "result_date": valid_rd, "og_image": og_img, "method": method, "quote": quote,
+            }
+        proj_dl = shift_date_to_upcoming_cycle(dl or fallback_old_dl)
+        if proj_dl:
+            return {
+                "ok": True, "status": "projected", "deadline_type": "projected",
+                "deadline_label": label or format_ru_projected_label(proj_dl), "deadline": proj_dl,
+                "result_date": valid_rd, "og_image": og_img, "method": f"{method}+auto_proj", "quote": quote,
+            }
+
+    if st in ("closed", "expired") or dtype == "expired":
+        if not one_time_flag:
+            proj_dl = shift_date_to_upcoming_cycle(dl or fallback_old_dl)
+            if proj_dl:
+                return {
+                    "ok": True, "status": "projected", "deadline_type": "projected",
+                    "deadline_label": format_ru_projected_label(proj_dl), "deadline": proj_dl,
+                    "result_date": valid_rd, "og_image": og_img, "method": f"{method}+cyclic_proj", "quote": quote,
+                }
+        past_dl = dl if (dl and dl < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
         return {
-            "ok": True,
-            "status": "open",
-            "deadline_type": "exact",
-            "deadline_label": label,
-            "deadline": dl,
-            "result_date": valid_rd,
-            "og_image": og_img,
-            "method": method,
-            "quote": quote,
+            "ok": True, "status": "closed", "deadline_type": "expired",
+            "deadline_label": "", "deadline": past_dl,
+            "result_date": valid_rd, "og_image": og_img, "method": method, "quote": quote,
         }
 
-    if st == "closed":
-        past_dl = dl if (is_valid_iso_date(dl) and dl < TODAY_ISO) else (TODAY - datetime.timedelta(days=1)).isoformat()
-        return {
-            "ok": True,
-            "status": "closed",
-            "deadline_type": "expired",
-            "deadline_label": "",
-            "deadline": past_dl,
-            "result_date": valid_rd,
-            "og_image": og_img,
-            "method": method,
-            "quote": quote,
-        }
-
-    if st == "unknown":
-        return {
-            "ok": True,
-            "status": "unknown",
-            "deadline_type": "unknown",
-            "deadline_label": "",
-            "deadline": None,
-            "result_date": valid_rd,
-            "og_image": og_img,
-            "method": method,
-            "quote": quote,
-        }
-
-    return None
-
-
-def verify_deadline_for_url(url: str, title: str, organizer: str) -> Dict[str, Any]:
-    """
-    Checks the real current-season deadline directly from the organizer website via Runware LLM,
-    falling back to live web search snippets + Runware LLM if the page is JS-only or lacks dates.
-    Supports 5 clean types: exact, projected (based on last year schedule), approx, rolling, unknown.
-    """
-    http_status, site_text, og_img = crawl_organizer_site(url)
-
-    if http_status in (404, 410):
-        return {
-            "ok": True,
-            "status": "closed",
-            "deadline_type": "expired",
-            "deadline_label": "",
-            "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
-            "result_date": None,
-            "og_image": "",
-            "method": f"http_{http_status}",
-            "quote": f"URL returned HTTP {http_status}",
-        }
-
-    if site_text and DEAD_OR_PARKED_RE.search(site_text[:4000]):
-        return {
-            "ok": True,
-            "status": "closed",
-            "deadline_type": "expired",
-            "deadline_label": "",
-            "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
-            "result_date": None,
-            "og_image": "",
-            "method": "dead_or_parked",
-            "quote": "Dead, soft-404, or parked domain",
-        }
-
-    has_useful_text = (
-        http_status == 200
-        and len(site_text) >= 280
-        and "enable javascript" not in site_text.lower()
-        and "just a moment..." not in site_text.lower()
-        and "checking your browser" not in site_text.lower()
-    )
-
-    if has_useful_text:
-        prompt_html = (
-            f"You are a strict fact-checker verifying official application deadlines.\n"
-            f"Today is {TODAY_ISO}.\n"
-            f'Opportunity: "{title}"\n'
-            f'Organizer: "{organizer}"\n'
-            f"Official URL: {url}\n\n"
-            f"Below is text scraped RIGHT NOW from the organizer website and subpages:\n"
-            f"---\n{site_text}\n---\n\n"
-            f"TASK:\n"
-            f"1. Parse ANY date format (US Feb 28, 2027 / 02/28/2027, EU/RU 28.02.2027 / 28 февраля) and normalize to YYYY-MM-DD.\n"
-            f"2. Determine the registration/application deadline status relative to {TODAY_ISO}:\n"
-            f'   - "open" (deadline_type="exact"): explicit upcoming registration deadline >= {TODAY_ISO}.\n'
-            f'   - "rolling" (deadline_type="rolling"): explicitly year-round / rolling / ongoing admissions (set deadline_label="Круглогодично", deadline=null).\n'
-            f'   - "approx" (deadline_type="approx"): site states an approximate window without exact day (e.g. "в конце февраля", "весной 2027", "в марте") — put short Russian label in deadline_label.\n'
-            f'   - "projected" (deadline_type="projected"): site shows LAST YEAR deadline for an annual recurring event, so project the same date next cycle (>= {TODAY_ISO}) and set deadline_label like "~28 фев (ожидается)".\n'
-            f'   - "closed": one-time event that permanently ended or explicitly closed with no next cycle.\n'
-            f'   - "need_search": text has no deadline info at all.\n\n'
-            f'Return ONLY valid JSON:\n'
-            f'{{"status": "open" | "projected" | "approx" | "rolling" | "closed" | "need_search", '
-            f'"deadline_type": "exact" | "projected" | "approx" | "rolling" | "expired" | "unknown", '
-            f'"deadline": "YYYY-MM-DD" or null, "deadline_label": "short Russian label or empty string", '
-            f'"result_date": "YYYY-MM-DD" or null, "quote": "short exact quote"}}'
-        )
-        ok, res = call_runware_llm(prompt_html, expect_json=True, max_tokens=600)
-        if ok and isinstance(res, dict) and str(res.get("status") or "").lower().strip() != "need_search":
-            parsed = _parse_verified_llm_result(res, og_img, f"html:{getattr(_LLM_LOCAL, 'last_model', 'runware')}")
-            if parsed:
-                return parsed
-
-    # Live web search fallback -> Runware LLM parses real search snippets
-    domain = strip_www(urllib.parse.urlsplit(url).netloc)
-    is_ru = bool(re.search(r"[а-яА-ЯёЁ]", title)) or domain.endswith((".ru", ".kz", ".ua", ".рф"))
-    q = (
-        f'"{title}" {domain} дедлайн регистрация сроки {TODAY.year} {TODAY.year + 1}'
-        if is_ru
-        else f'"{title}" {domain} application registration deadline {TODAY.year} {TODAY.year + 1}'
-    )
-    snippets = web_search_snippets(q, max_results=7)
-    if not snippets:
-        return {
-            "ok": True,
-            "status": "unknown",
-            "deadline_type": "unknown",
-            "deadline_label": "",
-            "deadline": None,
-            "result_date": None,
-            "og_image": og_img,
-            "method": "no_search_results",
-            "quote": "No web snippets returned",
-        }
-
-    search_blob = format_search_results(snippets)
-    prompt_search = (
-        f"Today is {TODAY_ISO}.\n"
-        f"Analyze the following LIVE web search results for the official registration/application deadline of:\n"
-        f'"{title}" (Organizer: {organizer}, Official site: {url}).\n\n'
-        f"WEB SEARCH RESULTS:\n---\n{search_blob}\n---\n\n"
-        f"STRICT RULES:\n"
-        f"- Parse ANY date format (US Feb 28, 2027, EU/RU 28.02.2027) and normalize to YYYY-MM-DD.\n"
-        f'- "open" (deadline_type="exact"): explicit upcoming deadline >= {TODAY_ISO}.\n'
-        f'- "rolling" (deadline_type="rolling"): explicitly year-round / rolling / ongoing (deadline_label="Круглогодично", deadline=null).\n'
-        f'- "approx" (deadline_type="approx"): approximate window like "в конце февраля", "весной" (put short Russian text in deadline_label).\n'
-        f'- "projected" (deadline_type="projected"): snippets show LAST YEAR deadline for an annual recurring event — shift date to upcoming cycle (>= {TODAY_ISO}) and set deadline_label like "~конец февраля (ожидается)".\n'
-        f'- "closed": one-time event permanently ended.\n'
-        f'- "unknown": no deadline info at all in the snippets.\n\n'
-        f'Return ONLY raw JSON:\n'
-        f'{{"status": "open" | "projected" | "approx" | "rolling" | "closed" | "unknown", '
-        f'"deadline_type": "exact" | "projected" | "approx" | "rolling" | "expired" | "unknown", '
-        f'"deadline": "YYYY-MM-DD" or null, "deadline_label": "short Russian label or empty string", '
-        f'"result_date": "YYYY-MM-DD" or null, "quote": "brief factual note with source"}}'
-    )
-    ok_s, res_s = call_runware_llm(prompt_search, expect_json=True, max_tokens=600)
-    if ok_s and isinstance(res_s, dict):
-        parsed_s = _parse_verified_llm_result(res_s, og_img, f"search:{getattr(_LLM_LOCAL, 'last_model', 'runware')}")
-        if parsed_s:
-            return parsed_s
+    if fallback_old_dl and is_valid_iso_date(fallback_old_dl[:10]):
+        proj_dl = shift_date_to_upcoming_cycle(fallback_old_dl[:10])
+        if proj_dl:
+            return {
+                "ok": True, "status": "projected", "deadline_type": "projected",
+                "deadline_label": format_ru_projected_label(proj_dl), "deadline": proj_dl,
+                "result_date": valid_rd, "og_image": og_img, "method": f"{method}+prev_dl_proj", "quote": "Projected from previous cycle",
+            }
 
     return {
-        "ok": False,
-        "status": "transient_error",
-        "deadline_type": "unknown",
-        "deadline_label": "",
-        "deadline": None,
-        "result_date": None,
-        "og_image": og_img,
-        "method": "failed",
-        "quote": "",
+        "ok": True, "status": "unknown", "deadline_type": "unknown",
+        "deadline_label": "", "deadline": None,
+        "result_date": valid_rd, "og_image": og_img, "method": method, "quote": quote,
     }
 
 
+def _crawl_one_for_batch(item: Tuple[str, Dict[str, Any]]) -> Dict[str, Any]:
+    u_key, sample = item
+    url = str(sample.get("url") or "").strip()
+    status, site_text, og_img = crawl_organizer_site(url)
+    compact_text = ""
+    if status == 200 and site_text:
+        low = site_text.lower()
+        if "enable javascript" not in low and "just a moment..." not in low and "checking your browser" not in low:
+            lines = [ln.strip() for ln in site_text.splitlines() if ln.strip()]
+            date_lines = [ln for ln in lines if DATE_SNIPPET_RE.search(ln)]
+            picked = lines[:4] + date_lines[:10]
+            compact_text = " | ".join(picked)[:650]
+    return {
+        "u_key": u_key,
+        "url": url,
+        "title": str(sample.get("title") or sample.get("titleEn") or "")[:110],
+        "title_en": str(sample.get("titleEn") or sample.get("title_en") or "")[:110],
+        "organizer": str(sample.get("organizer") or "")[:70],
+        "type": str(sample.get("type") or "Олимпиада"),
+        "country": str(sample.get("country") or ""),
+        "old_deadline": str(sample.get("deadline") or "")[:10],
+        "http_status": status,
+        "dead_parked": bool(site_text and DEAD_OR_PARKED_RE.search(site_text[:3000])),
+        "snippet": compact_text,
+        "og_image": og_img,
+    }
+
+
+def verify_url_batch(batch_items: List[Tuple[str, Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
+    """
+    Crawl up to VERIFY_BATCH_SIZE (15) organizer sites concurrently, resolve obvious 404/parked
+    locally, and classify all remaining sites in ONE single Runware LLM request!
+    """
+    results: Dict[str, Dict[str, Any]] = {}
+    crawled: List[Dict[str, Any]] = []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
+        for c in pool.map(_crawl_one_for_batch, batch_items):
+            crawled.append(c)
+
+    need_llm: List[Dict[str, Any]] = []
+    for c in crawled:
+        if c["http_status"] in (404, 410):
+            results[c["u_key"]] = {
+                "ok": True, "status": "closed", "deadline_type": "expired",
+                "deadline_label": "", "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
+                "result_date": None, "og_image": "", "method": f"http_{c['http_status']}",
+                "quote": f"HTTP {c['http_status']}",
+            }
+        elif c["dead_parked"]:
+            results[c["u_key"]] = {
+                "ok": True, "status": "closed", "deadline_type": "expired",
+                "deadline_label": "", "deadline": (TODAY - datetime.timedelta(days=1)).isoformat(),
+                "result_date": None, "og_image": "", "method": "dead_or_parked",
+                "quote": "Dead or parked domain",
+            }
+        else:
+            need_llm.append(c)
+
+    if not need_llm:
+        return results
+
+    compact_payload = []
+    for idx, c in enumerate(need_llm):
+        compact_payload.append({
+            "idx": idx,
+            "title": c["title"],
+            "title_en": c["title_en"],
+            "organizer": c["organizer"],
+            "type": c["type"],
+            "url": c["url"],
+            "old_dl": c["old_deadline"],
+            "site_text": c["snippet"] or "(JS/empty page — use known annual/cyclic schedule if recognized)",
+        })
+
+    prompt = (
+        f"You are an expert student-opportunities deadline analyst. Today's exact date is {TODAY_ISO}.\n"
+        f"Below is a batch of {len(compact_payload)} student olympiads, hackathons, grants, research programs, and contests.\n"
+        f"IMPORTANT: Cyclic / annual projected dates and approximate/rolling schedules ARE ENCOURAGED and MUCH better than 'unknown'!\n\n"
+        f"CLASSIFICATION RULES for each item:\n"
+        f'1. "open" (deadline_type="exact"): site_text clearly states an upcoming registration deadline >= {TODAY_ISO}. Normalize ANY date format (US/EU/RU) to YYYY-MM-DD.\n'
+        f'2. "projected" (deadline_type="projected"): recurring/annual event (e.g., university olympiads like Физтех, Высшая проба, Ломоносов, Технокубок, IYMC, USACO, NASA Space Apps, etc.). If site_text shows last year\'s date OR site_text is JS-protected/empty for a known annual event, shift the typical annual deadline to the NEXT cycle >= {TODAY_ISO} and write a short Russian label like "~15 янв (ожидается)" or "~28 фев (ожидается)".\n'
+        f'3. "approx" (deadline_type="approx"): seasonal/approximate timeframe (e.g. "весной 2027", "в конце февраля", "осенью 2027") — set deadline_label in Russian and optional approximate YYYY-MM-DD >= {TODAY_ISO}.\n'
+        f'4. "rolling" (deadline_type="rolling"): year-round / continuous / ongoing / multiple monthly rounds (deadline=null, deadline_label="Круглогодично").\n'
+        f'5. "closed": ONLY if explicitly a one-time past event that will never repeat (set quote="one-time discontinued").\n'
+        f'6. "unknown": ONLY if completely unrecognizable AND zero date clues.\n\n'
+        f"ITEMS:\n{json.dumps(compact_payload, ensure_ascii=False)}\n\n"
+        f"Return ONLY a valid JSON array with one object per idx:\n"
+        f'[{{"idx":0,"status":"open"|"projected"|"approx"|"rolling"|"closed"|"unknown",'
+        f'"deadline_type":"exact"|"projected"|"approx"|"rolling"|"expired"|"unknown",'
+        f'"deadline":"YYYY-MM-DD"|null,"deadline_label":"short Russian label","result_date":"YYYY-MM-DD"|null,"quote":"brief reason"}}]'
+    )
+
+    ok, parsed_arr = call_runware_llm(prompt, expect_json=True, max_tokens=2800)
+    used_model = getattr(_LLM_LOCAL, "last_model", "runware")
+    by_idx: Dict[int, Dict[str, Any]] = {}
+    if ok and isinstance(parsed_arr, list):
+        for entry in parsed_arr:
+            if isinstance(entry, dict) and entry.get("idx") is not None:
+                try:
+                    by_idx[int(entry["idx"])] = entry
+                except Exception:
+                    continue
+
+    for idx, c in enumerate(need_llm):
+        raw_res = by_idx.get(idx)
+        if raw_res:
+            method_tag = f"batch:{used_model}"
+            results[c["u_key"]] = _parse_verified_llm_result(raw_res, c["og_image"], method_tag, fallback_old_dl=c["old_deadline"])
+        else:
+            if c["old_deadline"] and is_valid_iso_date(c["old_deadline"]):
+                proj_dl = shift_date_to_upcoming_cycle(c["old_deadline"])
+                results[c["u_key"]] = {
+                    "ok": True, "status": "projected", "deadline_type": "projected",
+                    "deadline_label": format_ru_projected_label(proj_dl), "deadline": proj_dl,
+                    "result_date": None, "og_image": c["og_image"], "method": "fallback_prev_dl",
+                    "quote": "Projected from previous cycle",
+                }
+            else:
+                results[c["u_key"]] = {
+                    "ok": False, "status": "transient_error", "deadline_type": "unknown",
+                    "deadline_label": "", "deadline": None, "result_date": None,
+                    "og_image": c["og_image"], "method": "batch_miss", "quote": "",
+                }
+
+    return results
+
+
 # =============================================================================
-# AI REAL OPPORTUNITY DISCOVERY (180-DAY HORIZON + RU/KZ/UA/GLOBAL)
+# AI REAL OPPORTUNITY DISCOVERY (CYCLIC + ROLLING + EXACT, BALANCED REGIONS)
 # =============================================================================
 def discover_real_opportunities(
     subj_ru: str,
@@ -1670,44 +1721,43 @@ def discover_real_opportunities(
     kind_ru: str,
     ev_type: str,
     existing_keys: Set[str],
-    count: int = 16,
+    existing_titles: Set[str],
+    count: int = 22,
 ) -> List[Dict[str, Any]]:
-    horizon_iso = (TODAY + datetime.timedelta(days=240)).isoformat()
-    yr1, yr2 = TODAY.year, TODAY.year + 1
+    horizon_iso = (TODAY + datetime.timedelta(days=300)).isoformat()
+    yr2 = TODAY.year + 1
 
     is_cis = any(k in region_ru for k in ("Россия", "Казахстан", "Украина"))
-    queries = []
     if is_cis:
         country_kw = "Казахстан" if "Казахстан" in region_ru else ("Украина" if "Украина" in region_ru else "Россия")
-        queries.append(f"{kind_ru} по {subj_ru} {country_kw} {yr1} {yr2} регистрация дедлайн")
-        queries.append(f"олимпиада конкурс {subj_ru} школьники студенты {country_kw} {yr2} круглогодично")
+        q = f"{kind_ru} по {subj_ru} {country_kw} {yr2} регистрация олимпиада конкурс"
     else:
-        queries.append(f"international student {subj_en} {kind_ru} competition {yr2} registration deadline")
-        queries.append(f"rolling year-round {subj_en} fellowship grant contest students {yr2}")
+        q = f"international student {subj_en} {kind_ru} competition grant {yr2} deadline"
 
-    all_snippets: List[Dict[str, str]] = []
-    seen_s: Set[str] = set()
-    for q in queries:
-        for item in web_search_snippets(q, max_results=8):
-            nu = normalize_url(item["url"])
-            if nu not in seen_s:
-                seen_s.add(nu)
-                all_snippets.append(item)
+    snippets = web_search_snippets(q, max_results=7)
+    search_context = format_search_results(snippets) if snippets else "(No search snippets — use well-known real official recurring programs.)"
 
-    search_context = format_search_results(all_snippets[:14]) if all_snippets else "(No search snippets — use real official programs.)"
+    city_rule = (
+        'For "Онлайн" format, ALWAYS set city="". Only set a real city for "Офлайн" events.'
+        if "Москва" not in region_ru
+        else 'For "Онлайн" format, ALWAYS set city="". For "Офлайн" events, prefer Saint Petersburg and regional hubs, not only Moscow.'
+    )
 
     prompt = (
         f"Today's exact date is {TODAY_ISO}.\n"
-        f"Generate up to {count} REAL student opportunities (ages 13–25) matching:\n"
+        f"Generate up to {count} REAL, well-known student opportunities (ages 13–25) matching:\n"
         f"- Subject: {subj_ru} ({subj_en})\n"
         f"- Region: {region_ru} ({region_en})\n"
         f"- Type: {kind_ru} ({ev_type})\n\n"
-        f"LIVE WEB SEARCH RESULTS:\n---\n{search_context}\n---\n\n"
+        f"WEB CONTEXT:\n---\n{search_context}\n---\n\n"
         f"RULES:\n"
-        f"1. Include EXACT-dated open events (deadline between {TODAY_ISO} and {horizon_iso}, deadlineMode='exact').\n"
-        f"2. If no exact current deadline is published, INCLUDE annual/recurring events with a PROJECTED deadline based on last year's schedule (e.g. '2027-02-28', deadlineMode='projected', approxDeadlineRu='примерно в конце февраля 2027', approxDeadlineEn='approx. late February 2027').\n"
-        f"3. Also INCLUDE rolling / year-round programs, grants, labs, and contests (deadlineMode='rolling', deadline=null, approxDeadlineRu='круглогодично', approxDeadlineEn='year-round').\n"
-        f"4. Do NOT use blocked organizations or closed continuation stages.\n"
+        f"1. Mix of EXACT open deadlines (deadline between {TODAY_ISO} and {horizon_iso}, deadlineMode='exact'), "
+        f"CYCLIC/ANNUAL recurring events (deadlineMode='projected', next cycle date >= {TODAY_ISO}, approxDeadlineRu='~15 окт (ожидается)'), "
+        f"APPROXIMATE windows (deadlineMode='approx', approxDeadlineRu='весной 2027' / 'в конце февраля'), "
+        f"and ROLLING year-round programs/contests (deadlineMode='rolling', deadline=null, approxDeadlineRu='Круглогодично').\n"
+        f"2. Every event MUST have a real official organizer URL (never invent fake domains).\n"
+        f"3. Do NOT include blocked organizations or closed continuation stages (муниципальный/региональный/заключительный этап).\n"
+        f"4. {city_rule}\n"
         f'5. Format must be "Онлайн" or "Офлайн". Return ONLY a valid JSON array.\n\n'
         f"Keys: title, titleEn, organizer, url, format, country, city, minAge, maxAge, paid, costRu, costEn, "
         f"deadline, deadlineMode, approxDeadlineRu, approxDeadlineEn, resultDate, "
@@ -1724,7 +1774,7 @@ def discover_real_opportunities(
             continue
         url = str(raw.get("url") or "").strip()
         title = str(raw.get("title") or "").strip()
-        if not url.startswith(("http://", "https://")) or len(title) < 5:
+        if not is_safe_public_url(url) or len(title) < 5:
             continue
         if BLOCKED_RE.search(f"{title} {raw.get('organizer', '')} {raw.get('summaryRu', '')}"):
             continue
@@ -1732,38 +1782,47 @@ def discover_real_opportunities(
             continue
 
         norm_key = make_stable_id(url, title)
-        if norm_key in existing_keys:
+        t_key = normalize_title_key(title)
+        if norm_key in existing_keys or (t_key and t_key in existing_titles):
             continue
         existing_keys.add(norm_key)
+        if t_key:
+            existing_titles.add(t_key)
 
         mode = normalize_deadline_mode(raw.get("deadlineMode"))
-        dl_raw = raw.get("deadline")
-        dl = str(dl_raw).strip() if (dl_raw and is_valid_iso_date(str(dl_raw))) else None
-
-        if mode == "exact" and (not dl or dl < TODAY_ISO):
-            # Fallback to projected next-season date if exact date is missing/past
-            mode = "projected"
-            dl = (TODAY + datetime.timedelta(days=70)).isoformat()
+        dl_raw = str(raw.get("deadline") or "").strip()[:10]
+        dl = dl_raw if is_valid_iso_date(dl_raw) else None
 
         if mode == "rolling":
             dl = None
-            approx_ru = str(raw.get("approxDeadlineRu") or "круглогодично").strip()
-            approx_en = str(raw.get("approxDeadlineEn") or "year-round").strip()
+            approx_ru = str(raw.get("approxDeadlineRu") or "Круглогодично").strip()
+            approx_en = str(raw.get("approxDeadlineEn") or "Year-round").strip()
             status_val = "rolling"
-        elif mode == "projected":
-            if not dl or dl < TODAY_ISO:
-                dl = (TODAY + datetime.timedelta(days=70)).isoformat()
-            approx_ru = str(raw.get("approxDeadlineRu") or "примерно в конце февраля").strip()
-            approx_en = str(raw.get("approxDeadlineEn") or "approx. late February").strip()
+        elif mode == "approx":
+            if dl and dl < TODAY_ISO:
+                dl = shift_date_to_upcoming_cycle(dl)
+            approx_ru = str(raw.get("approxDeadlineRu") or format_ru_projected_label(dl)).strip()
+            approx_en = str(raw.get("approxDeadlineEn") or "Approx. upcoming season").strip()
+            status_val = "approx"
+        elif mode == "projected" or (mode == "exact" and (not dl or dl < TODAY_ISO)):
+            mode = "projected"
+            dl = shift_date_to_upcoming_cycle(dl) if dl else (TODAY + datetime.timedelta(days=75)).isoformat()
+            approx_ru = str(raw.get("approxDeadlineRu") or format_ru_projected_label(dl)).strip()
+            approx_en = str(raw.get("approxDeadlineEn") or f"~{dl} (est.)").strip()
             status_val = "projected"
-        else:
-            approx_ru = str(raw.get("approxDeadlineRu") or f"до {dl}").strip()
-            approx_en = str(raw.get("approxDeadlineEn") or f"until {dl}").strip()
+        elif mode == "exact" and dl and dl >= TODAY_ISO:
+            approx_ru = ""
+            approx_en = ""
             status_val = "open"
+        else:
+            mode = "projected"
+            dl = (TODAY + datetime.timedelta(days=90)).isoformat()
+            approx_ru = format_ru_projected_label(dl)
+            approx_en = f"~{dl} (est.)"
+            status_val = "projected"
 
-        rd = raw.get("resultDate")
-        if rd and not is_valid_iso_date(str(rd)):
-            rd = None
+        rd_raw = str(raw.get("resultDate") or "").strip()[:10]
+        rd = rd_raw if is_valid_iso_date(rd_raw) else None
 
         min_age = int(raw.get("minAge") or 13)
         max_age = int(raw.get("maxAge") or 22)
@@ -1779,6 +1838,8 @@ def discover_real_opportunities(
             elif "Россия" in region_ru:
                 raw_country = "Россия"
 
+        clean_city = str(raw.get("city") or "").strip() if fmt == "Офлайн" else ""
+
         accepted.append({
             "id": norm_key,
             "title": title,
@@ -1790,7 +1851,7 @@ def discover_real_opportunities(
             "level": level,
             "format": fmt,
             "country": raw_country,
-            "city": str(raw.get("city") or "").strip() if fmt == "Офлайн" else "",
+            "city": clean_city,
             "minAge": max(10, min(min_age, 25)),
             "maxAge": max(min_age, min(max_age, 99)),
             "age": f"{min_age}+" if max_age >= 30 else f"{min_age}–{max_age}",
@@ -1826,7 +1887,7 @@ def discover_real_opportunities(
 # MAIN PIPELINE
 # =============================================================================
 def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[bool, int]:
-    """Return (should_verify, priority_score). Higher priority = check first."""
+    """Return (should_verify, priority_score). Auto-upgrades pre-v4 unknown/closed rows."""
     if FORCE_RECHECK:
         return True, 100
     u_key = normalize_url(row.get("url", ""))
@@ -1835,9 +1896,19 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
 
     entry = url_cache.get(u_key)
     dl = str(row.get("deadline") or "").strip()
+    row_mode = normalize_deadline_mode(row.get("deadline_type") or row.get("deadline_mode") or row.get("deadlineMode"))
+    row_st = str(row.get("deadline_status") or row.get("deadlineStatus") or "").lower()
 
     if not entry or not entry.get("verified_at"):
-        return True, 90
+        return True, 95
+
+    entry_ver = int(entry.get("v") or 1)
+    entry_method = str(entry.get("method") or "")
+    if entry_ver < CACHE_SCHEMA_VER:
+        if entry.get("status") == "unknown" or row_mode == "unknown":
+            return True, 98
+        if entry.get("status") == "closed" and not entry_method.startswith(("http_404", "http_410", "dead_or_parked")):
+            return True, 96
 
     try:
         last_dt = datetime.date.fromisoformat(str(entry["verified_at"])[:10])
@@ -1845,37 +1916,27 @@ def needs_verification(row: Dict[str, Any], url_cache: Dict[str, Any]) -> Tuple[
     except Exception:
         return True, 85
 
-    if not dl or entry.get("status") == "unknown":
-        return (age_days >= 4), 75
+    if row_mode == "unknown" or entry.get("status") == "unknown":
+        return (age_days >= 3), 80
+
+    if row_mode in ("rolling", "projected", "approx") or row_st in ("rolling", "projected", "approx"):
+        return (age_days >= RECHECK_DAYS), 40
 
     if is_valid_iso_date(dl):
         days_left = (datetime.date.fromisoformat(dl) - TODAY).days
         if 0 <= days_left <= 14:
-            return (age_days >= SOON_RECHECK_DAYS), 80
+            return (age_days >= SOON_RECHECK_DAYS), 85
         if days_left < 0:
-            return (age_days >= 30), 20
+            return (age_days >= 3), 75
 
     return (age_days >= RECHECK_DAYS), 50
 
 
-def normalize_deadline_mode(val: Any) -> str:
-    s = str(val or "").strip().lower()
-    if s in ("rolling", "year_round", "year-round", "always", "ongoing", "круглогодично"):
-        return "rolling"
-    if s in ("approx", "approximate", "period", "season", "примерно", "приблизительно"):
-        return "approx"
-    if s in ("projected", "estimated", "expected", "ожидается", "предполагаемый"):
-        return "projected"
-    if s in ("exact", "open", "dated"):
-        return "exact"
-    return "unknown"
-
-
 def is_active_dated(r: Dict[str, Any]) -> bool:
     st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
-    if st in ("closed", "expired"):
-        return False
     mode = normalize_deadline_mode(r.get("deadline_type") or r.get("deadline_mode") or r.get("deadlineMode"))
+    if mode == "expired" or st in ("closed", "expired"):
+        return False
     if mode in ("rolling", "projected", "approx") or st in ("rolling", "projected", "approx"):
         return True
     dl = str(r.get("deadline") or "").strip()
@@ -1888,6 +1949,31 @@ def count_active(rows: List[Dict[str, Any]]) -> int:
     return sum(1 for r in rows if is_active_dated(r))
 
 
+def summarize_catalog(rows: List[Dict[str, Any]]) -> Dict[str, int]:
+    c = {"active": 0, "exact": 0, "projected": 0, "approx": 0, "rolling": 0, "expired": 0, "unknown": 0}
+    for r in rows:
+        st = str(r.get("deadline_status") or r.get("deadlineStatus") or "").lower()
+        mode = normalize_deadline_mode(r.get("deadline_type") or r.get("deadline_mode") or r.get("deadlineMode"))
+        dl = str(r.get("deadline") or "").strip()
+        if mode == "expired" or st in ("closed", "expired"):
+            c["expired"] += 1
+        elif mode == "rolling" or st == "rolling":
+            c["rolling"] += 1
+            c["active"] += 1
+        elif mode == "projected" or st == "projected":
+            c["projected"] += 1
+            c["active"] += 1
+        elif mode == "approx" or st == "approx":
+            c["approx"] += 1
+            c["active"] += 1
+        elif dl and is_valid_iso_date(dl) and dl >= TODAY_ISO:
+            c["exact"] += 1
+            c["active"] += 1
+        else:
+            c["unknown"] += 1
+    return c
+
+
 def main() -> int:
     if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
         log("ERROR: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in GitHub Secrets.")
@@ -1896,10 +1982,12 @@ def main() -> int:
         log("ERROR: RUNWARE_API_KEY must be set in GitHub Secrets.")
         return 1
 
-    log(f"=== NexUp 100% Runware Pipeline started ({TODAY_ISO}) ===")
-    log(f"Runware LLM models: {RUNWARE_LLM_MODELS} | LLM concurrency: {LLM_CONCURRENCY}")
-    log(f"Runware cover generation: ENABLED ({RUNWARE_MODEL}) | Cover concurrency: {COVER_CONCURRENCY}")
-    log(f"Pexels unique fallback: {'ENABLED' if PEXELS_API_KEY else 'DISABLED (optional)'}")
+    log(f"=== NexUp v4 Batch Pipeline started ({TODAY_ISO}) ===")
+    log(
+        f"Limits: verify={MAX_VERIFY_PER_RUN} (batch={VERIFY_BATCH_SIZE}) | "
+        f"discover={MAX_DISCOVER_PER_RUN} | covers={MAX_COVERS_PER_RUN} | time_budget={MAX_RUN_MINUTES}m"
+    )
+    log(f"Runware LLM models: {RUNWARE_LLM_MODELS} | pacing={LLM_MIN_INTERVAL}s")
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
     sb.discover_schema()
@@ -1912,16 +2000,21 @@ def main() -> int:
     used_pexels_ids: Set[str] = set(cache.get("used_pexels_ids") or [])
 
     existing_rows = sb.fetch_all_activities()
-    log(f"Loaded {len(existing_rows)} existing rows from Supabase ({count_active(existing_rows)} active with exact deadline).")
+    start_summary = summarize_catalog(existing_rows)
+    log(f"Loaded {len(existing_rows)} rows from Supabase. Breakdown: {start_summary}")
 
     existing_by_id: Dict[str, Dict[str, Any]] = {str(r["id"]): r for r in existing_rows if r.get("id")}
     existing_keys: Set[str] = set(existing_by_id.keys())
+    existing_titles: Set[str] = set()
     for r in existing_rows:
         existing_keys.add(make_stable_id(r.get("url", ""), r.get("title", "")))
+        tk = normalize_title_key(r.get("title", ""))
+        if tk:
+            existing_titles.add(tk)
 
     seeds_to_add = [s for s in FLAGSHIP_SEEDS if s["id"] not in existing_by_id]
     if seeds_to_add:
-        log(f"Adding {len(seeds_to_add)} flagship seed programs for live deadline verification...")
+        log(f"Adding {len(seeds_to_add)} flagship seed programs...")
         for s in seeds_to_add:
             existing_by_id[s["id"]] = dict(s)
             existing_rows.append(dict(s))
@@ -1930,7 +2023,9 @@ def main() -> int:
     covers_done_total = 0
 
     def _run_cover_generation(limit_count: int, label: str) -> int:
-        if limit_count <= 0 or not sb.storage_ready or not (RUNWARE_API_KEY or PEXELS_API_KEY or og_hints_by_id):
+        if limit_count <= 0 or not sb.storage_ready or time_budget_exceeded(reserve_minutes=3.0):
+            return 0
+        if not (RUNWARE_API_KEY or PEXELS_API_KEY or og_hints_by_id):
             return 0
         cover_candidates: List[Dict[str, Any]] = []
         for row in existing_by_id.values():
@@ -1943,7 +2038,7 @@ def main() -> int:
 
         cover_candidates.sort(key=lambda r: str(r.get("deadline") or "9999-12-31"))
         cover_batch = cover_candidates[:limit_count]
-        log(f"[{label}] Active cards needing real photo covers: {len(cover_candidates)} (processing {len(cover_batch)}).")
+        log(f"[{label}] Active cards needing unique photo covers: {len(cover_candidates)} (processing {len(cover_batch)}).")
         if not cover_batch:
             return 0
 
@@ -1961,43 +2056,39 @@ def main() -> int:
             patched["image"] = new_url
             patched["cover_url"] = new_url
             patched["og_image"] = new_url
+            if patched.get("format") == "Онлайн":
+                patched["city"] = ""
             return patched
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=COVER_CONCURRENCY) as pool:
-            for res_row in pool.map(_cover_worker, cover_batch):
-                if res_row:
-                    pending_flush.append(res_row)
-                    existing_by_id[str(res_row["id"])] = res_row
-                    if len(pending_flush) >= 20:
-                        n_fl = sb.upsert_activities(pending_flush)
-                        total_saved += n_fl
-                        pending_flush.clear()
-                        log(f"[{label}] Progress: saved {total_saved}/{len(cover_batch)} covers to Supabase...")
+        for c_off in range(0, len(cover_batch), 24):
+            if time_budget_exceeded(reserve_minutes=3.0):
+                log(f"[{label}] Time budget reached — stopping covers cleanly.")
+                break
+            sub_chunk = cover_batch[c_off : c_off + 24]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=COVER_CONCURRENCY) as pool:
+                for res_row in pool.map(_cover_worker, sub_chunk):
+                    if res_row:
+                        pending_flush.append(res_row)
+                        existing_by_id[str(res_row["id"])] = res_row
+            if pending_flush:
+                total_saved += sb.upsert_activities(pending_flush)
+                pending_flush.clear()
+                log(f"[{label}] Progress: saved {total_saved}/{len(cover_batch)} covers to Supabase...")
+                cache["used_og_urls"] = sorted(used_og_urls)
+                cache["used_pexels_ids"] = sorted(used_pexels_ids)
+                save_cache(cache)
 
-        if pending_flush:
-            total_saved += sb.upsert_activities(pending_flush)
-            pending_flush.clear()
-
-        if total_saved:
-            log(f"[{label}] Uploaded & saved {total_saved} permanent real photo covers to Supabase Storage!")
-            cache["used_og_urls"] = sorted(used_og_urls)
-            cache["used_pexels_ids"] = sorted(used_pexels_ids)
-            save_cache(cache)
         return total_saved
 
-    # -------------------------------------------------------------------------
-    # STEP 0 (FAST): GENERATE REAL PHOTO COVERS IMMEDIATELY (NO WAITING FOR GEMINI!)
-    # -------------------------------------------------------------------------
-    covers_done_total += _run_cover_generation(MAX_COVERS_PER_RUN, "COVERS-FAST")
+    # STEP 0 (FAST): Covers for top active cards
+    covers_done_total += _run_cover_generation(min(120, MAX_COVERS_PER_RUN), "COVERS-FAST")
 
-    # -------------------------------------------------------------------------
-    # STEP 1: LIVE DEADLINE VERIFICATION
-    # -------------------------------------------------------------------------
+    # STEP 1: BATCH LIVE + CYCLIC DEADLINE VERIFICATION (15 URLs / 1 LLM call)
     url_to_rows: Dict[str, List[Dict[str, Any]]] = {}
     url_priority: Dict[str, int] = {}
     for row in existing_rows:
         url = str(row.get("url") or "").strip()
-        if not url.startswith(("http://", "https://")):
+        if not is_safe_public_url(url):
             continue
         should, prio = needs_verification(row, url_cache)
         if should:
@@ -2007,79 +2098,89 @@ def main() -> int:
 
     urls_ranked = sorted(url_to_rows.keys(), key=lambda k: url_priority.get(k, 0), reverse=True)
     batch_urls = urls_ranked[:MAX_VERIFY_PER_RUN]
-    log(f"Unique URLs needing live verification: {len(urls_ranked)} (checking {len(batch_urls)} this run).")
+    log(f"Unique URLs needing verification: {len(urls_ranked)} (checking {len(batch_urls)} in batches of {VERIFY_BATCH_SIZE}).")
 
-    updated_rows: List[Dict[str, Any]] = []
     stats = {"open": 0, "projected": 0, "approx": 0, "rolling": 0, "closed": 0, "unknown": 0, "transient_error": 0}
+    done_v = 0
+    total_verified_upserted = 0
 
-    def _worker(u_key: str) -> Tuple[str, Dict[str, Any]]:
-        sample = url_to_rows[u_key][0]
-        res = verify_deadline_for_url(
-            url=str(sample.get("url") or ""),
-            title=str(sample.get("titleEn") or sample.get("title_en") or sample.get("title") or ""),
-            organizer=str(sample.get("organizer") or ""),
-        )
-        return u_key, res
+    for b_start in range(0, len(batch_urls), VERIFY_BATCH_SIZE):
+        if time_budget_exceeded(reserve_minutes=10.0) or _RUNWARE_OUT_OF_CREDITS:
+            log("Time budget / credit limit reached during Step 1 — moving to next step cleanly.")
+            break
+        chunk_keys = batch_urls[b_start : b_start + VERIFY_BATCH_SIZE]
+        chunk_items = [(uk, url_to_rows[uk][0]) for uk in chunk_keys]
+        batch_res = verify_url_batch(chunk_items)
 
-    if batch_urls:
-        done_v = 0
-        with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as pool:
-            for u_key, res in pool.map(_worker, batch_urls):
-                done_v += 1
-                if not res.get("ok"):
-                    stats["transient_error"] += 1
-                    continue
-                sample_t = str(url_to_rows[u_key][0].get("title") or u_key)[:45]
-                dl_show = res.get("deadline") or res.get("deadline_label") or "—"
-                log(f"  [VERIFY {done_v}/{len(batch_urls)}] {sample_t} -> {res.get('deadline_type', res.get('status'))}: {dl_show} ({res.get('method', '')})")
+        batch_rows_to_save: List[Dict[str, Any]] = []
+        for u_key in chunk_keys:
+            done_v += 1
+            res = batch_res.get(u_key)
+            if not res or not res.get("ok"):
+                stats["transient_error"] += 1
+                continue
 
-                st = res["status"]
-                stats[st] = stats.get(st, 0) + 1
-                url_cache[u_key] = {
-                    "status": st,
-                    "deadline": res.get("deadline"),
-                    "result_date": res.get("result_date"),
-                    "og_image": res.get("og_image", ""),
-                    "verified_at": TODAY_ISO,
-                    "method": res.get("method"),
-                    "quote": res.get("quote", ""),
-                }
+            st = res["status"]
+            stats[st] = stats.get(st, 0) + 1
+            sample_t = str(url_to_rows[u_key][0].get("title") or u_key)[:46]
+            dl_show = res.get("deadline_label") or res.get("deadline") or "—"
+            log(f"  [VERIFY {done_v}/{len(batch_urls)} | {res.get('method', '')}] {sample_t} -> {res.get('deadline_type', st)}: {dl_show}")
 
-                for row in url_to_rows[u_key]:
-                    patched = dict(row)
-                    patched["deadline"] = res.get("deadline")
-                    if res.get("result_date"):
-                        patched["resultDate"] = res["result_date"]
-                    d_type = res.get("deadline_type") or ("exact" if (st == "open" and res.get("deadline")) else (st if st in ("rolling", "projected", "approx") else "unknown"))
-                    patched["deadline_type"] = d_type
-                    patched["deadline_label"] = str(res.get("deadline_label") or "")
-                    patched["deadlineStatus"] = st
-                    patched["verifiedAt"] = TODAY_ISO
-                    if res.get("og_image"):
-                        og_hints_by_id[str(patched["id"])] = res["og_image"]
-                    updated_rows.append(patched)
-                    existing_by_id[str(patched["id"])] = patched
+            url_cache[u_key] = {
+                "v": CACHE_SCHEMA_VER,
+                "status": st,
+                "deadline_type": res.get("deadline_type", "unknown"),
+                "deadline_label": res.get("deadline_label", ""),
+                "deadline": res.get("deadline"),
+                "result_date": res.get("result_date"),
+                "og_image": res.get("og_image", ""),
+                "verified_at": TODAY_ISO,
+                "method": res.get("method"),
+                "quote": res.get("quote", ""),
+            }
 
-    if updated_rows:
-        n_saved = sb.upsert_activities(updated_rows)
-        log(f"Upserted {n_saved} verified rows to Supabase. Breakdown: {stats}")
+            for row in url_to_rows[u_key]:
+                patched = dict(row)
+                patched["deadline"] = res.get("deadline")
+                if res.get("result_date"):
+                    patched["resultDate"] = res["result_date"]
+                d_type = res.get("deadline_type") or ("exact" if (st == "open" and res.get("deadline")) else (st if st in ("rolling", "projected", "approx") else "unknown"))
+                patched["deadline_type"] = d_type
+                patched["deadline_label"] = str(res.get("deadline_label") or "")
+                patched["deadlineStatus"] = st
+                patched["verifiedAt"] = TODAY_ISO
+                if patched.get("format") == "Онлайн":
+                    patched["city"] = ""
+                if res.get("og_image"):
+                    og_hints_by_id[str(patched["id"])] = res["og_image"]
+                batch_rows_to_save.append(patched)
+                existing_by_id[str(patched["id"])] = patched
 
-    # -------------------------------------------------------------------------
-    # STEP 2: DISCOVER NEW REAL OPPORTUNITIES
-    # -------------------------------------------------------------------------
-    current_active = count_active(list(existing_by_id.values()))
+        if batch_rows_to_save:
+            total_verified_upserted += sb.upsert_activities(batch_rows_to_save)
+            save_cache(cache)
+
+    log(f"Step 1 done! Upserted {total_verified_upserted} verified rows. Breakdown: {stats}")
+
+    # STEP 2: DISCOVER NEW OPPORTUNITIES (ROTATING REGIONS EVERY CALL!)
+    cur_summary = summarize_catalog(list(existing_by_id.values()))
+    current_active = cur_summary["active"]
     deficit = max(0, TARGET_ACTIVE_COUNT - current_active)
-    log(f"Active dated cards in Supabase: {current_active} / {TARGET_ACTIVE_COUNT} (deficit: {deficit}).")
+    log(f"Catalog after Step 1: {cur_summary} (target: {TARGET_ACTIVE_COUNT}, deficit: {deficit}).")
 
-    if deficit > 0 and MAX_DISCOVER_PER_RUN > 0:
+    if deficit > 0 and MAX_DISCOVER_PER_RUN > 0 and not _RUNWARE_OUT_OF_CREDITS:
         to_discover = min(deficit, MAX_DISCOVER_PER_RUN)
         discovered_all: List[Dict[str, Any]] = []
         cursor = int(cache.get("cursor") or 0)
         combos = len(SUBJECTS_66) * len(DISCOVERY_REGIONS) * len(DISCOVERY_TYPES)
         attempts = 0
-        max_calls = max(35, (to_discover // 8) + 25)
+        max_calls = max(40, (to_discover // 10) + 25)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
+            if time_budget_exceeded(reserve_minutes=6.0) or _RUNWARE_OUT_OF_CREDITS:
+                log("Time budget / credit limit reached during Step 2 — moving to Step 3 cleanly.")
+                break
+
             idx = (cursor + attempts) % combos
             r_idx = idx % len(DISCOVERY_REGIONS)
             s_idx = (idx // len(DISCOVERY_REGIONS)) % len(SUBJECTS_66)
@@ -2088,42 +2189,39 @@ def main() -> int:
             reg_ru, reg_en, lvl = DISCOVERY_REGIONS[r_idx]
             kind_ru, ev_type = DISCOVERY_TYPES[t_idx]
 
-            log(f"Discovering dated opportunities: {subj_ru} | {reg_ru} | {kind_ru} ...")
+            log(f"Discovering: {subj_ru} | {reg_ru} | {kind_ru} ...")
             batch = discover_real_opportunities(
-                subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type, existing_keys, count=18
+                subj_ru, subj_en, cat, reg_ru, reg_en, lvl, kind_ru, ev_type,
+                existing_keys, existing_titles, count=22,
             )
             attempts += 1
 
-            verified_batch: List[Dict[str, Any]] = []
             if batch:
                 for item in batch:
                     existing_by_id[str(item["id"])] = item
-                    verified_batch.append(item)
-
-            if verified_batch:
-                n_ins = sb.upsert_activities(verified_batch)
-                discovered_all.extend(verified_batch)
+                n_ins = sb.upsert_activities(batch)
+                discovered_all.extend(batch)
                 used_m = getattr(_LLM_LOCAL, "last_model", "runware")
                 preview = ", ".join(
-                    f"{str(it.get('title') or '')[:28]} [{it.get('deadline_type')}: {it.get('deadline') or it.get('deadline_label')}]"
-                    for it in verified_batch[:3]
+                    f"{str(it.get('title') or '')[:26]} [{it.get('deadline_type')}: {it.get('deadline_label') or it.get('deadline')}]"
+                    for it in batch[:3]
                 )
-                log(f"  [DISCOVER | {used_m}] +{n_ins} (total: {len(discovered_all)}) -> {preview}")
+                log(f"  [DISCOVER | {used_m}] +{n_ins} (total: {len(discovered_all)}/{to_discover}) -> {preview}")
 
         cache["cursor"] = (cursor + attempts) % combos
+        save_cache(cache)
 
-    # -------------------------------------------------------------------------
     # STEP 3: GENERATE COVERS FOR NEWLY VERIFIED / DISCOVERED CARDS
-    # -------------------------------------------------------------------------
     remaining_covers = max(0, MAX_COVERS_PER_RUN - covers_done_total)
-    if remaining_covers > 0:
+    if remaining_covers > 0 and not time_budget_exceeded(reserve_minutes=3.0):
         covers_done_total += _run_cover_generation(remaining_covers, "COVERS-NEW")
 
     cache["used_og_urls"] = sorted(used_og_urls)
     cache["used_pexels_ids"] = sorted(used_pexels_ids)
     save_cache(cache)
-    final_active = count_active(list(existing_by_id.values()))
-    log(f"=== Sync complete! Total verified active dated catalog: {final_active} ===")
+
+    final_summary = summarize_catalog(list(existing_by_id.values()))
+    log(f"=== Sync complete! Covers saved: {covers_done_total} | Final catalog: {final_summary} ===")
     return 0
 
 
