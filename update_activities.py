@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """
-NexUp v4 — Ultra-Fast Batch Runware Verifier, Cyclic Deadline Engine & Discovery
-================================================================================
-Key optimizations in v4:
-1. BATCH LLM VERIFICATION (15 events per 1 LLM request -> 15x fewer Runware API
-   calls, virtually eliminates HTTP 429 storms, verifies 600+ URLs in minutes).
-2. CYCLIC & FLEXIBLE DEADLINES: cleanly supports exact, projected (annual cycle
-   shifted forward), approx (seasonal/monthly), and rolling (year-round).
-   Recurring olympiads/contests are NEVER dropped as expired/unknown just because
-   the exact next-season day isn't published yet.
-3. INCREMENTAL FLUSH + TIME BUDGET GUARD: saves verified rows & cache after EVERY
-   batch and exits cleanly before GitHub Actions timeout so progress is NEVER lost.
-4. BALANCED REGIONS + ZERO MOSCOW BIAS: rotates regions on every discovery step
-   and clears `city` on all online events.
-5. REAL-TIME PROGRESS LOGS: shows active LLM model, deadline type & date/label
-   for every verified and discovered opportunity.
+NexUp v7 (100% FREE / $0 Edition) — Zero-Budget Verifier, Discovery & Covers
+============================================================================
+Runs completely free ($0/month) with ZERO paid Runware API dependency:
+1. ZERO-TOKEN LOCAL VERIFIER FIRST: resolves HTTP 404/410, parked domains,
+   rolling/year-round programs, and explicit registration deadlines via fast
+   RU+EN regex before spending a single LLM token.
+2. MULTI-PROVIDER FREE LLM CASCADE: automatically rotates across free-tier
+   providers (no credit card needed):
+     - Google AI Studio / Gemini Free Tier (GEMINI_API_KEY)
+     - Groq Free Tier (GROQ_API_KEY)
+     - OpenRouter Free Models Router `openrouter/free` (OPENROUTER_API_KEY)
+     - GitHub Models Free Tier (built-in GITHUB_TOKEN with `models: read`)
+     - Optional custom OpenAI-compatible endpoint (CUSTOM_LLM_*)
+   If all LLM quotas are exhausted or no keys are set, gracefully falls back
+   to local regex + cyclic deadline projection without crashing.
+3. 100% FREE UNIQUE COVERS:
+     - Reuses existing permanent Supabase Storage covers
+     - Downloads & deduplicates official organizer og:image / twitter:image
+     - Free Pexels API (PEXELS_API_KEY, 200 req/hr)
+     - Optional free Pixabay API (PIXABAY_API_KEY)
+     - Zero paid Runware image generation!
 """
 
 import concurrent.futures
@@ -44,16 +50,25 @@ except ImportError:
 warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 
 # =============================================================================
-# CONFIGURATION (from GitHub Secrets / Environment Variables)
+# CONFIGURATION (100% FREE TIER — GitHub Secrets / Environment Variables)
 # =============================================================================
 RUN_START_TS = time.time()
-CACHE_SCHEMA_VER = 4
+CACHE_SCHEMA_VER = 5
 
+# Free LLM providers (add any 1 or more to GitHub Secrets — all have $0 free tiers!)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-RUNWARE_API_KEY = os.environ.get("RUNWARE_API_KEY", "").strip()
-RUNWARE_MODEL = os.environ.get("RUNWARE_MODEL", "runware:100@1").strip()
-RUNWARE_LLM_MODEL_OVERRIDE = os.environ.get("RUNWARE_LLM_MODEL", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+CUSTOM_LLM_BASE_URL = os.environ.get("CUSTOM_LLM_BASE_URL", "").strip().rstrip("/")
+CUSTOM_LLM_API_KEY = os.environ.get("CUSTOM_LLM_API_KEY", "").strip()
+CUSTOM_LLM_MODEL = os.environ.get("CUSTOM_LLM_MODEL", "").strip()
+
+# Free Cover APIs (zero paid Runware!)
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "").strip()
+
+# Supabase (Free Tier)
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_SERVICE_KEY = (
     os.environ.get("SUPABASE_SERVICE_KEY", "")
@@ -63,40 +78,92 @@ SUPABASE_SERVICE_KEY = (
 
 COVERS_BUCKET = os.environ.get("COVERS_BUCKET", "covers").strip()
 TARGET_ACTIVE_COUNT = int(os.environ.get("TARGET_ACTIVE_COUNT", "3000"))
-MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "600"))
-MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "600"))
-MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "300"))
-MAX_RUN_MINUTES = int(os.environ.get("MAX_RUN_MINUTES", "50"))
+MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "250"))
+MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "120"))
+MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "120"))
+MAX_RUN_MINUTES = int(os.environ.get("MAX_RUN_MINUTES", "45"))
 VERIFY_BATCH_SIZE = int(os.environ.get("VERIFY_BATCH_SIZE", "15"))
-RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "14"))
+RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "21"))
 CYCLIC_RECHECK_DAYS = int(os.environ.get("CYCLIC_RECHECK_DAYS", "90"))
 SOON_RECHECK_DAYS = int(os.environ.get("SOON_RECHECK_DAYS", "7"))
 FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "true", "yes")
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
-CONCURRENCY = int(os.environ.get("CONCURRENCY", "16"))
-LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "2"))
-COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "8"))
-LLM_MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL", "1.1"))
+CONCURRENCY = int(os.environ.get("CONCURRENCY", "14"))
+LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "1"))
+COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
+LLM_MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL", "2.2"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
-RUNWARE_LLM_MODELS = (
-    [RUNWARE_LLM_MODEL_OVERRIDE] if RUNWARE_LLM_MODEL_OVERRIDE else []
-) + [
-    "google:gemini@3.5-flash-lite",
-    "deepseek:v4.1@flash-1214",
-    "minimax:m3.1@flash",
-    "deepseek:v4@flash",
-]
+
+def build_free_llm_endpoints() -> List[Dict[str, Any]]:
+    """Build prioritized list of 100% free OpenAI-compatible LLM endpoints."""
+    specs: List[Dict[str, Any]] = []
+    if GEMINI_API_KEY:
+        for m in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"):
+            specs.append({
+                "id": f"gemini:{m}",
+                "provider": "gemini",
+                "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                "api_key": GEMINI_API_KEY,
+                "model": m,
+                "extra_headers": {},
+            })
+    if GROQ_API_KEY:
+        for m in ("llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"):
+            specs.append({
+                "id": f"groq:{m}",
+                "provider": "groq",
+                "url": "https://api.groq.com/openai/v1/chat/completions",
+                "api_key": GROQ_API_KEY,
+                "model": m,
+                "extra_headers": {},
+            })
+    if OPENROUTER_API_KEY:
+        specs.append({
+            "id": "openrouter:openrouter/free",
+            "provider": "openrouter",
+            "url": "https://openrouter.ai/api/v1/chat/completions",
+            "api_key": OPENROUTER_API_KEY,
+            "model": "openrouter/free",
+            "extra_headers": {
+                "HTTP-Referer": "https://nexup.tech",
+                "X-Title": "NexUp Free Sync",
+            },
+        })
+    if GITHUB_TOKEN:
+        specs.append({
+            "id": "github:openai/gpt-4o-mini",
+            "provider": "github",
+            "url": "https://models.github.ai/inference/chat/completions",
+            "api_key": GITHUB_TOKEN,
+            "model": "openai/gpt-4o-mini",
+            "extra_headers": {},
+        })
+    if CUSTOM_LLM_BASE_URL and CUSTOM_LLM_API_KEY and CUSTOM_LLM_MODEL:
+        ep = CUSTOM_LLM_BASE_URL if CUSTOM_LLM_BASE_URL.endswith("/chat/completions") else f"{CUSTOM_LLM_BASE_URL}/chat/completions"
+        specs.append({
+            "id": f"custom:{CUSTOM_LLM_MODEL}",
+            "provider": "custom",
+            "url": ep,
+            "api_key": CUSTOM_LLM_API_KEY,
+            "model": CUSTOM_LLM_MODEL,
+            "extra_headers": {},
+        })
+    return specs
+
+
+FREE_LLM_ENDPOINTS = build_free_llm_endpoints()
 
 _LLM_LOCK = threading.Lock()
 _LLM_SEM = threading.Semaphore(LLM_CONCURRENCY)
 _LLM_LOCAL = threading.local()
 _LAST_LLM_TS = 0.0
-_RW_LLM_COOLDOWN_UNTIL: Dict[str, float] = {}
-_RW_LLM_DISABLED: Set[str] = set()
-_RUNWARE_OUT_OF_CREDITS = False
+_LLM_COOLDOWN_UNTIL: Dict[str, float] = {}
+_LLM_DISABLED: Set[str] = set()
+_ALL_LLM_EXHAUSTED = False
 _COVER_LOCK = threading.Lock()
 _PEXELS_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
+_PIXABAY_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
 _SEARCH_LOCK = threading.Lock()
 _LAST_SEARCH_TS = 0.0
 
@@ -856,7 +923,7 @@ def fetch_unique_pexels_photo(row: Dict[str, Any], used_pexels_ids: Set[str]) ->
 
     headers = {"Authorization": PEXELS_API_KEY}
     for q in queries:
-        for page in (1, 2, 3):
+        for page in (1, 2, 3, 4, 5):
             cache_key = f"{q}|p{page}"
             with _COVER_LOCK:
                 pool = _PEXELS_POOL_CACHE.get(cache_key)
@@ -952,63 +1019,70 @@ def download_valid_official_photo(img_url: str) -> Tuple[Optional[bytes], str]:
         return None, ""
 
 
-def generate_cover_via_runware(row: Dict[str, Any]) -> Optional[bytes]:
-    """Call Runware REST API (FLUX.1 schnell) to generate a 768x448 WEBP real-life photograph."""
-    global _RUNWARE_OUT_OF_CREDITS
-    if not RUNWARE_API_KEY or _RUNWARE_OUT_OF_CREDITS:
-        return None
-    prompt, seed = build_photo_prompt(row)
-    payload = [
-        {
-            "taskType": "imageInference",
-            "taskUUID": str(uuid.uuid4()),
-            "model": RUNWARE_MODEL,
-            "positivePrompt": prompt,
-            "width": 768,
-            "height": 448,
-            "steps": 4,
-            "numberResults": 1,
-            "seed": seed,
-            "outputType": "URL",
-            "outputFormat": "WEBP",
-            "outputQuality": 82,
-            "includeCost": True,
-        }
-    ]
-    headers = {
-        "Authorization": f"Bearer {RUNWARE_API_KEY}",
-        "Content-Type": "application/json",
-    }
-    for attempt in range(3):
-        try:
-            r = requests.post("https://api.runware.ai/v1", headers=headers, json=payload, timeout=45)
-            if r.status_code == 429:
-                time.sleep(2.0 * (attempt + 1))
-                continue
-            if r.status_code == 400 and ("insufficient" in r.text.lower() or "balance" in r.text.lower()):
-                _RUNWARE_OUT_OF_CREDITS = True
-                log("Runware: insufficient balance -> switching to Pexels/official fallback for remaining cards.")
-                return None
-            if not r.ok:
-                if attempt == 2:
-                    log(f"Runware HTTP {r.status_code}: {r.text[:180]}")
-                time.sleep(1.5)
-                continue
-            body = r.json()
-            items = body.get("data") or []
-            if not items or not isinstance(items[0], dict):
-                continue
-            img_url = items[0].get("imageURL")
-            if not img_url:
-                continue
-            img_resp = requests.get(img_url, timeout=20)
-            if img_resp.ok and len(img_resp.content) > 5000:
-                return img_resp.content
-        except Exception as exc:
-            if attempt == 2:
-                log(f"Runware error for {row.get('id')}: {exc}")
-            time.sleep(1.5)
-    return None
+def fetch_unique_pixabay_photo(row: Dict[str, Any], used_pixabay_ids: Set[str]) -> Tuple[Optional[bytes], str, str]:
+    """Optional 100% free secondary unique landscape photo source via Pixabay API."""
+    if not PIXABAY_API_KEY:
+        return None, "", ""
+    blob = f"{row.get('subject') or ''} {row.get('titleEn') or row.get('title_en') or ''} {row.get('title') or ''}"
+    queries = ["university students science", "students studying", "technology laboratory"]
+    for pat, q_list in PEXELS_SUBJECT_QUERIES:
+        if pat.search(blob):
+            queries = q_list
+            break
+
+    for q in queries:
+        for page in (1, 2, 3):
+            cache_key = f"{q}|p{page}"
+            with _COVER_LOCK:
+                pool = _PIXABAY_POOL_CACHE.get(cache_key)
+            if pool is None:
+                try:
+                    r = requests.get(
+                        "https://pixabay.com/api/",
+                        params={
+                            "key": PIXABAY_API_KEY,
+                            "q": q,
+                            "image_type": "photo",
+                            "orientation": "horizontal",
+                            "safesearch": "true",
+                            "per_page": 50,
+                            "page": page,
+                        },
+                        timeout=15,
+                    )
+                    if not r.ok:
+                        break
+                    hits = (r.json() or {}).get("hits") or []
+                    pool = []
+                    for h in hits:
+                        pid = str(h.get("id") or "")
+                        src = h.get("webformatURL") or h.get("largeImageURL") or ""
+                        if pid and src:
+                            pool.append((pid, src))
+                    with _COVER_LOCK:
+                        _PIXABAY_POOL_CACHE[cache_key] = pool
+                except Exception:
+                    break
+            if not pool:
+                break
+
+            chosen_pid = ""
+            chosen_url = ""
+            with _COVER_LOCK:
+                for pid, url in pool:
+                    if pid not in used_pixabay_ids:
+                        used_pixabay_ids.add(pid)
+                        chosen_pid = pid
+                        chosen_url = url
+                        break
+            if chosen_url:
+                try:
+                    ir = requests.get(chosen_url, timeout=18)
+                    if ir.ok and len(ir.content) > 10000:
+                        return ir.content, "image/jpeg", chosen_pid
+                except Exception:
+                    continue
+    return None, "", ""
 
 
 def ensure_cover_for_row(
@@ -1017,14 +1091,15 @@ def ensure_cover_for_row(
     cover_cache: Dict[str, str],
     used_og_urls: Set[str],
     used_pexels_ids: Set[str],
+    used_pixabay_ids: Optional[Set[str]] = None,
     og_hint_url: str = "",
 ) -> Optional[str]:
     """
-    Guarantees a UNIQUE, permanent, photorealistic cover URL in Supabase Storage:
-    1. Reuse existing permanent Supabase cover for this card (unless FORCE_REGEN_COVERS).
-    2. Try real official event photo (og:image) ONLY if that exact image URL was NOT already used by another card.
-    3. Generate a unique photorealistic documentary photo via Runware (unique seed per card).
-    4. Fallback: fetch a unique, never-before-used landscape photo from Pexels API.
+    100% FREE permanent cover pipeline (zero paid Runware!):
+    1. Reuse existing permanent Supabase cover for this card.
+    2. Download & upload real official event photo (og:image) if not already used.
+    3. Fetch a unique, never-before-used landscape photo from free Pexels API.
+    4. Fetch a unique photo from optional free Pixabay API.
     """
     act_id = str(row.get("id") or "").strip()
     if not act_id:
@@ -1042,14 +1117,14 @@ def ensure_cover_for_row(
     if not sb.storage_ready:
         return None
 
-    # Step 0: Reuse already-uploaded file in Supabase Storage (saves money if a previous run crashed before DB upsert!)
+    # Step 0: Reuse already-uploaded file in Supabase Storage
     if not FORCE_REGEN_COVERS:
         existing_remote = sb.check_existing_cover(safe_storage_filename(act_id))
         if existing_remote:
             cover_cache[act_id] = existing_remote
             return existing_remote
 
-    # Step 1: Try real photo from organizer's website (strictly deduplicated!)
+    # Step 1: Real photo from organizer's website (strictly deduplicated!)
     candidate_og = og_hint_url
     if not candidate_og and is_good_official_image_url(existing_img) and "runware.ai" not in existing_img:
         candidate_og = existing_img
@@ -1070,16 +1145,7 @@ def ensure_cover_for_row(
                     cover_cache[act_id] = pub_url
                     return pub_url
 
-    # Step 2: Generate unique photorealistic documentary image via Runware FLUX.1 [schnell]
-    webp_bytes = generate_cover_via_runware(row)
-    if webp_bytes:
-        fname = safe_storage_filename(act_id)
-        pub_url = sb.upload_cover_bytes(fname, webp_bytes, "image/webp")
-        if pub_url:
-            cover_cache[act_id] = pub_url
-            return pub_url
-
-    # Step 3: Free unique photo fallback via Pexels API (zero duplicates!)
+    # Step 2: Free unique photo via Pexels API (zero duplicates!)
     px_bytes, px_ctype, _ = fetch_unique_pexels_photo(row, used_pexels_ids)
     if px_bytes:
         fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_px.jpg"
@@ -1087,6 +1153,16 @@ def ensure_cover_for_row(
         if pub_url:
             cover_cache[act_id] = pub_url
             return pub_url
+
+    # Step 3: Free unique photo via Pixabay API (optional secondary free pool)
+    if used_pixabay_ids is not None:
+        pb_bytes, pb_ctype, _ = fetch_unique_pixabay_photo(row, used_pixabay_ids)
+        if pb_bytes:
+            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_pb.jpg"
+            pub_url = sb.upload_cover_bytes(fname, pb_bytes, pb_ctype or "image/jpeg")
+            if pub_url:
+                cover_cache[act_id] = pub_url
+                return pub_url
 
     return None
 
@@ -1359,56 +1435,61 @@ def format_search_results(results: List[Dict[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def call_runware_llm(
+def call_free_llm(
     prompt: str,
     expect_json: bool = True,
     max_tokens: int = 2400,
     max_retries: int = 2,
 ) -> Tuple[bool, Any]:
-    """Call Runware's OpenAI-compatible LLM endpoint with smart pacing & exact cooldown recovery."""
-    global _RUNWARE_OUT_OF_CREDITS, _LAST_LLM_TS
-    if not RUNWARE_API_KEY or _RUNWARE_OUT_OF_CREDITS:
+    """
+    100% FREE multi-provider LLM cascade (Gemini Free -> Groq Free -> OpenRouter :free -> GitHub Models -> Custom).
+    Automatically rotates on 429/503 and disables broken/unauthenticated models for the run.
+    """
+    global _ALL_LLM_EXHAUSTED, _LAST_LLM_TS
+    if not FREE_LLM_ENDPOINTS or _ALL_LLM_EXHAUSTED:
         return False, None
 
-    for outer_round in range(2):
+    for _outer_round in range(2):
         now = time.time()
         with _LLM_LOCK:
-            candidates = [m for m in RUNWARE_LLM_MODELS if m not in _RW_LLM_DISABLED]
-            ready = [m for m in candidates if now >= _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
-            cooling = [m for m in candidates if now < _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0)]
-            cooling.sort(key=lambda m: _RW_LLM_COOLDOWN_UNTIL.get(m, 0.0))
+            candidates = [ep for ep in FREE_LLM_ENDPOINTS if ep["id"] not in _LLM_DISABLED]
+            ready = [ep for ep in candidates if now >= _LLM_COOLDOWN_UNTIL.get(ep["id"], 0.0)]
+            cooling = [ep for ep in candidates if now < _LLM_COOLDOWN_UNTIL.get(ep["id"], 0.0)]
+            cooling.sort(key=lambda ep: _LLM_COOLDOWN_UNTIL.get(ep["id"], 0.0))
 
         if not candidates:
+            _ALL_LLM_EXHAUSTED = True
             return False, None
 
         if not ready and cooling:
             earliest = cooling[0]
             with _LLM_LOCK:
-                wait_cd = max(1.0, _RW_LLM_COOLDOWN_UNTIL.get(earliest, now) - time.time() + 0.5)
+                wait_cd = max(1.0, _LLM_COOLDOWN_UNTIL.get(earliest["id"], now) - time.time() + 0.5)
             sleep_s = min(35.0, wait_cd)
-            log(f"All Runware LLM models cooling down -> waiting {sleep_s:.1f}s for {earliest}...")
+            log(f"All free LLM providers cooling down -> waiting {sleep_s:.1f}s for {earliest['id']}...")
             time.sleep(sleep_s)
             ordered = cooling
         else:
             ordered = ready + cooling
 
-        endpoint = "https://api.runware.ai/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {RUNWARE_API_KEY}",
-            "Content-Type": "application/json",
-        }
-
-        for model in ordered:
+        for ep in ordered:
+            ep_id = ep["id"]
             now = time.time()
             with _LLM_LOCK:
-                if model in _RW_LLM_DISABLED:
+                if ep_id in _LLM_DISABLED:
                     continue
-                cd_until = _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0)
+                cd_until = _LLM_COOLDOWN_UNTIL.get(ep_id, 0.0)
             if now < cd_until:
                 continue
 
+            headers = {
+                "Authorization": f"Bearer {ep['api_key']}",
+                "Content-Type": "application/json",
+            }
+            headers.update(ep.get("extra_headers") or {})
+
             body: Dict[str, Any] = {
-                "model": model,
+                "model": ep["model"],
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.15,
                 "max_tokens": max_tokens,
@@ -1422,36 +1503,44 @@ def call_runware_llm(
                             time.sleep(wait_s)
                         _LAST_LLM_TS = time.time()
                     try:
-                        r = requests.post(endpoint, headers=headers, json=body, timeout=65)
+                        r = requests.post(ep["url"], headers=headers, json=body, timeout=65)
                     except Exception:
                         time.sleep(1.5)
                         continue
 
-                if r.status_code == 400 and ("insufficient" in r.text.lower() or "balance" in r.text.lower()):
-                    _RUNWARE_OUT_OF_CREDITS = True
-                    log("Runware LLM: insufficient balance — stopping LLM calls.")
-                    return False, None
+                if r.status_code in (401, 402, 403):
+                    with _LLM_LOCK:
+                        for other in FREE_LLM_ENDPOINTS:
+                            if other["provider"] == ep["provider"]:
+                                _LLM_DISABLED.add(other["id"])
+                    log(f"Free LLM {ep_id} HTTP {r.status_code} -> disabling provider '{ep['provider']}' for this run.")
+                    break
 
                 if r.status_code in (400, 404):
                     with _LLM_LOCK:
-                        _RW_LLM_DISABLED.add(model)
-                    log(f"Runware LLM {model} HTTP {r.status_code} ({r.text[:120]}) -> disabling for this run")
+                        _LLM_DISABLED.add(ep_id)
+                    log(f"Free LLM {ep_id} HTTP {r.status_code} ({r.text[:110]}) -> skipping model")
                     break
 
                 if r.status_code in (429, 503):
-                    should_log = False
+                    low_txt = r.text.lower()
+                    # Daily quota exhausted -> disable for this run so we move straight to next free provider
+                    if any(w in low_txt for w in ("daily", "per day", "quota exceeded", "rpd", "tpd")):
+                        with _LLM_LOCK:
+                            _LLM_DISABLED.add(ep_id)
+                        log(f"Free LLM {ep_id} daily quota reached -> switching to next free provider")
+                        break
                     with _LLM_LOCK:
                         now_ts = time.time()
-                        if now_ts >= _RW_LLM_COOLDOWN_UNTIL.get(model, 0.0):
-                            should_log = True
-                        _RW_LLM_COOLDOWN_UNTIL[model] = now_ts + 30.0
+                        should_log = now_ts >= _LLM_COOLDOWN_UNTIL.get(ep_id, 0.0)
+                        _LLM_COOLDOWN_UNTIL[ep_id] = now_ts + 45.0
                     if should_log:
-                        log(f"Runware LLM {model} HTTP {r.status_code} -> cooldown 30s")
+                        log(f"Free LLM {ep_id} HTTP {r.status_code} -> cooldown 45s")
                     break
 
                 if not r.ok:
                     if attempt == max_retries - 1:
-                        log(f"Runware LLM {model} HTTP {r.status_code}: {r.text[:140]}")
+                        log(f"Free LLM {ep_id} HTTP {r.status_code}: {r.text[:130]}")
                         break
                     time.sleep(1.5)
                     continue
@@ -1465,7 +1554,7 @@ def call_runware_llm(
                     txt = str(msg.get("content") or "").strip()
                     if not txt:
                         break
-                    _LLM_LOCAL.last_model = model
+                    _LLM_LOCAL.last_model = ep_id
                     if expect_json:
                         parsed = extract_json_block(txt)
                         if parsed is not None:
@@ -1475,6 +1564,132 @@ def call_runware_llm(
                 except Exception:
                     time.sleep(1.0)
     return False, None
+
+
+# Backwards-compatible alias
+call_runware_llm = call_free_llm
+
+
+# =============================================================================
+# ZERO-TOKEN LOCAL REGEX/HTML DEADLINE EXTRACTOR (SAVES FREE API QUOTA!)
+# =============================================================================
+_ROLLING_LOCAL_RE = re.compile(
+    r"(круглогодичн|круглый\s+год|постоянн\w+\s+набор|при[её]м\s+заявок\s+открыт\s+постоянно|"
+    r"year[\-\s]?round|rolling\s+(admissions?|basis|applications?|deadlines?)|"
+    r"applications?\s+(are\s+)?accepted\s+(year[\-\s]?round|ongoing|continuously))",
+    re.IGNORECASE,
+)
+
+_REG_LINE_RE = re.compile(
+    r"(при[её]м\s+заявок|регистрац|подач[аеи]\s+заявок|дедлайн|заявки\s+принима|"
+    r"registration\s+(closes?|deadline|ends?|until|by)|application\s+deadline|"
+    r"apply\s+by|submit\s+by|submissions?\s+(close|due)|deadline\s*:?)",
+    re.IGNORECASE,
+)
+
+_NON_REG_STAGE_RE = re.compile(
+    r"(заключител\w+|финальн\w+|финал|2[\-\s]?й\s*(тур|этап)|второй\s+(тур|этап)|"
+    r"полуфинал|награжден|подведени[ея]\s+итогов|объявлени[ея]\s+результат|"
+    r"final\s+round|stage\s*2|round\s*2|semifinal|award\s+ceremony|results?\s+announced)",
+    re.IGNORECASE,
+)
+
+_RU_MONTH_MAP = {
+    "январ": 1, "феврал": 2, "март": 3, "апрел": 4, "ма": 5, "июн": 6,
+    "июл": 7, "август": 8, "сентябр": 9, "октябр": 10, "ноябр": 11, "декабр": 12,
+}
+_EN_MONTH_MAP = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def _extract_dates_from_text_segment(seg: str) -> List[str]:
+    found: List[str] = []
+    # ISO YYYY-MM-DD
+    for m in re.finditer(r"\b(202[5-9])-(\d{2})-(\d{2})\b", seg):
+        iso = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        if is_valid_iso_date(iso):
+            found.append(iso)
+    # DD.MM.YYYY
+    for m in re.finditer(r"\b(\d{1,2})\.(\d{1,2})\.(202[5-9])\b", seg):
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            iso = f"{y:04d}-{mo:02d}-{d:02d}"
+            if is_valid_iso_date(iso):
+                found.append(iso)
+    # Russian: "до 15 марта 2027" or "15 марта"
+    for m in re.finditer(
+        r"\b(\d{1,2})\s+(январ\w*|феврал\w*|март\w*|апрел\w*|ма[йя]|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)(?:\s+(202[5-9]))?\b",
+        seg,
+        re.IGNORECASE,
+    ):
+        d = int(m.group(1))
+        m_raw = m.group(2).lower()
+        mo = next((num for pref, num in _RU_MONTH_MAP.items() if m_raw.startswith(pref)), 0)
+        if not mo or not (1 <= d <= 31):
+            continue
+        y = int(m.group(3)) if m.group(3) else TODAY.year
+        try:
+            dt = datetime.date(y, mo, d)
+            if not m.group(3) and dt < TODAY:
+                dt = datetime.date(y + 1, mo, d)
+            found.append(dt.isoformat())
+        except ValueError:
+            continue
+    # English: "March 15, 2027" or "15 March 2027"
+    for m in re.finditer(
+        r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(202[5-9])\b",
+        seg,
+        re.IGNORECASE,
+    ):
+        mo = _EN_MONTH_MAP.get(m.group(1).lower()[:3], 0)
+        d, y = int(m.group(2)), int(m.group(3))
+        if mo and 1 <= d <= 31:
+            iso = f"{y:04d}-{mo:02d}-{d:02d}"
+            if is_valid_iso_date(iso):
+                found.append(iso)
+    return found
+
+
+def try_local_regex_verify(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    Resolve clear deadlines locally with 0 LLM tokens:
+    - Year-round / rolling text -> rolling
+    - Explicit registration deadline line (excluding Stage 2 / final / exam dates) -> exact
+    """
+    snippet = str(c.get("snippet") or "").strip()
+    if not snippet:
+        return None
+
+    if _ROLLING_LOCAL_RE.search(snippet):
+        return {
+            "ok": True, "status": "rolling", "deadline_type": "rolling",
+            "deadline_label": "Круглогодично", "deadline": None,
+            "result_date": None, "og_image": c.get("og_image", ""),
+            "method": "local:rolling", "quote": "Detected rolling/year-round text locally",
+        }
+
+    horizon = (TODAY + datetime.timedelta(days=365)).isoformat()
+    upcoming_reg_dates: List[str] = []
+    for seg in snippet.split(" | "):
+        if not _REG_LINE_RE.search(seg):
+            continue
+        if _NON_REG_STAGE_RE.search(seg):
+            continue
+        for dt_iso in _extract_dates_from_text_segment(seg):
+            if TODAY_ISO <= dt_iso <= horizon:
+                upcoming_reg_dates.append(dt_iso)
+
+    if upcoming_reg_dates:
+        best_dl = min(upcoming_reg_dates)
+        return {
+            "ok": True, "status": "open", "deadline_type": "exact",
+            "deadline_label": "", "deadline": best_dl,
+            "result_date": None, "og_image": c.get("og_image", ""),
+            "method": "local:regex", "quote": f"Extracted open registration date {best_dl} locally",
+        }
+    return None
 
 
 # =============================================================================
@@ -1639,7 +1854,11 @@ def verify_url_batch(batch_items: List[Tuple[str, Dict[str, Any]]]) -> Dict[str,
                 "quote": "Dead or parked domain",
             }
         else:
-            need_llm.append(c)
+            local_res = try_local_regex_verify(c)
+            if local_res:
+                results[c["u_key"]] = local_res
+            else:
+                need_llm.append(c)
 
     if not need_llm:
         return results
@@ -1676,8 +1895,8 @@ def verify_url_batch(batch_items: List[Tuple[str, Dict[str, Any]]]) -> Dict[str,
         f'"deadline":"YYYY-MM-DD"|null,"deadline_label":"short Russian label","result_date":"YYYY-MM-DD"|null,"quote":"brief reason"}}]'
     )
 
-    ok, parsed_arr = call_runware_llm(prompt, expect_json=True, max_tokens=2800)
-    used_model = getattr(_LLM_LOCAL, "last_model", "runware")
+    ok, parsed_arr = call_free_llm(prompt, expect_json=True, max_tokens=2800)
+    used_model = getattr(_LLM_LOCAL, "last_model", "free-llm")
     by_idx: Dict[int, Dict[str, Any]] = {}
     if ok and isinstance(parsed_arr, list):
         for entry in parsed_arr:
@@ -1768,7 +1987,7 @@ def discover_real_opportunities(
         f"summaryRu, summaryEn, whyRu, whyEn, thinkRu, thinkEn, prizeRu, prizeEn"
     )
 
-    ok, data = call_runware_llm(prompt, expect_json=True, max_tokens=4096)
+    ok, data = call_free_llm(prompt, expect_json=True, max_tokens=4096)
     if not ok or not isinstance(data, list):
         return []
 
@@ -1992,16 +2211,21 @@ def main() -> int:
     if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
         log("ERROR: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in GitHub Secrets.")
         return 1
-    if not RUNWARE_API_KEY:
-        log("ERROR: RUNWARE_API_KEY must be set in GitHub Secrets.")
-        return 1
 
-    log(f"=== NexUp v4 Batch Pipeline started ({TODAY_ISO}) ===")
+    log(f"=== NexUp v7 (100% FREE / $0 Edition) Pipeline started ({TODAY_ISO}) ===")
     log(
         f"Limits: verify={MAX_VERIFY_PER_RUN} (batch={VERIFY_BATCH_SIZE}) | "
         f"discover={MAX_DISCOVER_PER_RUN} | covers={MAX_COVERS_PER_RUN} | time_budget={MAX_RUN_MINUTES}m"
     )
-    log(f"Runware LLM models: {RUNWARE_LLM_MODELS} | pacing={LLM_MIN_INTERVAL}s")
+    active_llm_ids = [ep["id"] for ep in FREE_LLM_ENDPOINTS]
+    if active_llm_ids:
+        log(f"Free LLM cascade ({len(active_llm_ids)}): {active_llm_ids} | pacing={LLM_MIN_INTERVAL}s")
+    else:
+        log("No LLM keys configured -> running in 100% zero-token local HTML/regex + cyclic mode!")
+    log(
+        f"Free Cover sources: official og:image + "
+        f"Pexels={'ON' if PEXELS_API_KEY else 'OFF'} + Pixabay={'ON' if PIXABAY_API_KEY else 'OFF'} (Runware PAID = OFF)"
+    )
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
     sb.discover_schema()
@@ -2012,6 +2236,7 @@ def main() -> int:
     cover_cache: Dict[str, str] = cache.setdefault("covers", {})
     used_og_urls: Set[str] = set(cache.get("used_og_urls") or [])
     used_pexels_ids: Set[str] = set(cache.get("used_pexels_ids") or [])
+    used_pixabay_ids: Set[str] = set(cache.get("used_pixabay_ids") or [])
 
     existing_rows = sb.fetch_all_activities()
     start_summary = summarize_catalog(existing_rows)
@@ -2053,7 +2278,7 @@ def main() -> int:
     def _run_cover_generation(limit_count: int, label: str) -> int:
         if limit_count <= 0 or not sb.storage_ready or time_budget_exceeded(reserve_minutes=3.0):
             return 0
-        if not (RUNWARE_API_KEY or PEXELS_API_KEY or og_hints_by_id):
+        if not (PEXELS_API_KEY or PIXABAY_API_KEY or og_hints_by_id):
             return 0
         cover_candidates: List[Dict[str, Any]] = []
         for row in existing_by_id.values():
@@ -2078,7 +2303,7 @@ def main() -> int:
             rid = str(row.get("id") or "")
             u_key = normalize_url(str(row.get("url") or ""))
             og_hint = og_hints_by_id.get(rid) or (url_cache.get(u_key) or {}).get("og_image", "")
-            new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, og_hint_url=og_hint)
+            new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, used_pixabay_ids=used_pixabay_ids, og_hint_url=og_hint)
             if not new_url:
                 return None
             with _COVER_LOCK:
@@ -2107,6 +2332,8 @@ def main() -> int:
                 log(f"[{label}] Progress: saved {total_saved}/{len(cover_batch)} covers to Supabase...")
                 cache["used_og_urls"] = sorted(used_og_urls)
                 cache["used_pexels_ids"] = sorted(used_pexels_ids)
+    cache["used_pixabay_ids"] = sorted(used_pixabay_ids)
+                cache["used_pixabay_ids"] = sorted(used_pixabay_ids)
                 save_cache(cache)
 
         return total_saved
@@ -2136,7 +2363,7 @@ def main() -> int:
     total_verified_upserted = 0
 
     for b_start in range(0, len(batch_urls), VERIFY_BATCH_SIZE):
-        if time_budget_exceeded(reserve_minutes=10.0) or _RUNWARE_OUT_OF_CREDITS:
+        if time_budget_exceeded(reserve_minutes=10.0):
             log("Time budget / credit limit reached during Step 1 — moving to next step cleanly.")
             break
         chunk_keys = batch_urls[b_start : b_start + VERIFY_BATCH_SIZE]
@@ -2199,7 +2426,7 @@ def main() -> int:
     deficit = max(0, TARGET_ACTIVE_COUNT - current_active)
     log(f"Catalog after Step 1: {cur_summary} (target: {TARGET_ACTIVE_COUNT}, deficit: {deficit}).")
 
-    if deficit > 0 and MAX_DISCOVER_PER_RUN > 0 and not _RUNWARE_OUT_OF_CREDITS:
+    if deficit > 0 and MAX_DISCOVER_PER_RUN > 0 and FREE_LLM_ENDPOINTS and not _ALL_LLM_EXHAUSTED:
         to_discover = min(deficit, MAX_DISCOVER_PER_RUN)
         discovered_all: List[Dict[str, Any]] = []
         cursor = int(cache.get("cursor") or 0)
@@ -2208,7 +2435,7 @@ def main() -> int:
         max_calls = max(40, (to_discover // 10) + 25)
 
         while len(discovered_all) < to_discover and attempts < max_calls:
-            if time_budget_exceeded(reserve_minutes=6.0) or _RUNWARE_OUT_OF_CREDITS:
+            if time_budget_exceeded(reserve_minutes=6.0) or _ALL_LLM_EXHAUSTED:
                 log("Time budget / credit limit reached during Step 2 — moving to Step 3 cleanly.")
                 break
 
@@ -2232,7 +2459,7 @@ def main() -> int:
                     existing_by_id[str(item["id"])] = item
                 n_ins = sb.upsert_activities(batch)
                 discovered_all.extend(batch)
-                used_m = getattr(_LLM_LOCAL, "last_model", "runware")
+                used_m = getattr(_LLM_LOCAL, "last_model", "free-llm")
                 preview = ", ".join(
                     f"{str(it.get('title') or '')[:26]} [{it.get('deadline_type')}: {it.get('deadline_label') or it.get('deadline')}]"
                     for it in batch[:3]
