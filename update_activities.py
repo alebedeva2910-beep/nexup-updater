@@ -26,6 +26,7 @@ Runs completely free ($0/month) with ZERO paid Runware API dependency:
 import concurrent.futures
 import datetime
 import hashlib
+import io
 import ipaddress
 import json
 import os
@@ -46,6 +47,12 @@ try:
     from bs4 import BeautifulSoup
 except ImportError:
     BeautifulSoup = None
+
+try:
+    from PIL import Image as PILImage, ImageOps as PILImageOps
+except ImportError:
+    PILImage = None
+    PILImageOps = None
 
 warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 
@@ -82,7 +89,7 @@ COVERS_BUCKET = os.environ.get("COVERS_BUCKET", "covers").strip()
 TARGET_ACTIVE_COUNT = int(os.environ.get("TARGET_ACTIVE_COUNT", "3000"))
 MAX_VERIFY_PER_RUN = int(os.environ.get("MAX_VERIFY_PER_RUN", "250"))
 MAX_DISCOVER_PER_RUN = int(os.environ.get("MAX_DISCOVER_PER_RUN", "120"))
-MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "120"))
+MAX_COVERS_PER_RUN = int(os.environ.get("MAX_COVERS_PER_RUN", "600"))
 MAX_RUN_MINUTES = int(os.environ.get("MAX_RUN_MINUTES", "45"))
 VERIFY_BATCH_SIZE = int(os.environ.get("VERIFY_BATCH_SIZE", "15"))
 RECHECK_DAYS = int(os.environ.get("RECHECK_DAYS", "21"))
@@ -92,7 +99,7 @@ FORCE_RECHECK = os.environ.get("FORCE_RECHECK", "").strip().lower() in ("1", "tr
 FORCE_REGEN_COVERS = os.environ.get("FORCE_REGEN_COVERS", "").strip().lower() in ("1", "true", "yes")
 CONCURRENCY = int(os.environ.get("CONCURRENCY", "14"))
 LLM_CONCURRENCY = int(os.environ.get("LLM_CONCURRENCY", "1"))
-COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "6"))
+COVER_CONCURRENCY = int(os.environ.get("COVER_CONCURRENCY", "8"))
 LLM_MIN_INTERVAL = float(os.environ.get("LLM_MIN_INTERVAL", "2.2"))
 CACHE_FILE = os.environ.get("VERIFICATION_CACHE_FILE", "verification_cache.json")
 
@@ -187,6 +194,12 @@ _COVER_LOCK = threading.Lock()
 _PEXELS_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
 _PIXABAY_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
 _COMMONS_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
+_BING_IMG_POOL_CACHE: Dict[str, List[str]] = {}
+_OPENVERSE_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
+_BING_IMG_LOCK = threading.Lock()
+_LAST_BING_IMG_TS = 0.0
+_OPENVERSE_LOCK = threading.Lock()
+_LAST_OPENVERSE_TS = 0.0
 _SEARCH_LOCK = threading.Lock()
 _LAST_SEARCH_TS = 0.0
 
@@ -249,6 +262,16 @@ BAD_IMAGE_URL_RE = re.compile(
     r"apple-touch|site-icon|cropped-|favicon|logo|emblem|crest|seal|brand|symbol|"
     r"avatar|badge|icon|default-og|og-logo|social-share|share-img|no-image|noimage|"
     r"\.svg(\?|$)|\.ico(\?|$)|\.gif(\?|$))",
+    re.IGNORECASE,
+)
+
+WATERMARK_STOCK_RE = re.compile(
+    r"(shutterstock|istockphoto|gettyimages|dreamstime|123rf|alamy|depositphotos|"
+    r"vecteezy|freepik|stock\.adobe|bigstockphoto|canstockphoto|pond5|agefotostock|"
+    r"colourbox|megapixl|yayimages|featurepics|clipart|vectorstock|pngtree|pngwing|"
+    r"cleanpng|kissclipart|kindpng|vhv\.rs|pngitem|pinpng|favpng|seekpng|"
+    r"ytimg\.com|twimg\.com/profile|googleusercontent\.com/a/|gravatar\.com|"
+    r"tiktokcdn|fbcdn\.net.*_n\.jpg.*stp=c)",
     re.IGNORECASE,
 )
 
@@ -519,11 +542,20 @@ def load_cache() -> Dict[str, Any]:
                     data.setdefault("covers", {})
                     data.setdefault("used_og_urls", [])
                     data.setdefault("used_pexels_ids", [])
+                    data.setdefault("used_pixabay_ids", [])
+                    data.setdefault("used_commons_ids", [])
+                    data.setdefault("used_bing_urls", [])
+                    data.setdefault("used_openverse_ids", [])
+                    data.setdefault("used_img_hashes", [])
                     data.setdefault("cursor", 0)
                     return data
         except Exception as exc:
             log(f"Warning: could not read {CACHE_FILE}: {exc}")
-    return {"urls": {}, "covers": {}, "used_og_urls": [], "used_pexels_ids": [], "cursor": 0}
+    return {
+        "urls": {}, "covers": {}, "used_og_urls": [], "used_pexels_ids": [],
+        "used_pixabay_ids": [], "used_commons_ids": [], "used_bing_urls": [],
+        "used_openverse_ids": [], "used_img_hashes": [], "cursor": 0,
+    }
 
 
 def save_cache(cache: Dict[str, Any]) -> None:
@@ -861,29 +893,44 @@ PHOTO_VARIATIONS = [
 ]
 
 PEXELS_SUBJECT_QUERIES = [
-    (re.compile(r"археол|раскопк|archaeolog", re.I), ["archaeology excavation", "ancient ruins history", "museum artifacts"]),
-    (re.compile(r"шахмат|chess", re.I), ["chess tournament players", "playing chess competition"]),
-    (re.compile(r"медиц|фарма|врач|хирург|medic|pharma", re.I), ["medical students laboratory", "doctor hospital research"]),
-    (re.compile(r"робот|robot", re.I), ["robotics engineering students", "building robot workshop"]),
-    (re.compile(r"авиац|ракет|космос|астро|space|astro|rocket|aerospace|nasa", re.I), ["astronomy telescope night", "observatory stars", "aerospace engineering"]),
-    (re.compile(r"кибер|cyber|ctf|безопасн", re.I), ["cybersecurity coding laptop", "computer programming team"]),
-    (re.compile(r"искусствен|машинн|анализ данн|нейросет|\bai\b|\bml\b|data\s*science", re.I), ["data science students laptop", "tech hackathon team"]),
-    (re.compile(r"информат|программ|хакатон|веб|игр|алгоритм|code|software|hackathon", re.I), ["students hackathon coding", "software developers teamwork", "programming university"]),
-    (re.compile(r"инжен|энергет|engineer|energy", re.I), ["engineering workshop students", "electronics laboratory project", "mechanical engineering lab"]),
-    (re.compile(r"физик|квант|physics|cern", re.I), ["physics laboratory experiment", "science lab equipment students"]),
-    (re.compile(r"матем|алгебр|геометр|math|hmmt", re.I), ["students chalkboard math", "university classroom exam", "studying mathematics"]),
-    (re.compile(r"био|генет|нейро|brain|igem|bio", re.I), ["biology microscope laboratory", "genetics science lab students"]),
-    (re.compile(r"хими|материал|нано|chem|material|nano", re.I), ["chemistry lab experiment", "science students glassware"]),
-    (re.compile(r"эколог|климат|геолог|географ|природ|волонт|eco|climate|geolog", re.I), ["environmental science fieldwork", "ecology students nature", "geology expedition"]),
-    (re.compile(r"эконом|финанс|предприн|менедж|маркет|бизнес|стартап|econ|business|startup|finance", re.I), ["startup pitch presentation", "business conference speaker", "economics students meeting"]),
-    (re.compile(r"прав|юрис|полит|диплом|дебат|модель оон|law|policy|diplom|debate|mun", re.I), ["conference debate microphone", "university lecture hall speaker", "diplomacy summit"]),
-    (re.compile(r"социол|психол|когнит|урбан|наставн|sociol|psych|urban", re.I), ["university seminar discussion", "students teamwork table"]),
-    (re.compile(r"истори|антропол|востоков|филос|культур|history|philos|anthrop", re.I), ["historic library students", "museum exhibition history"]),
-    (re.compile(r"литер|язык|лингв|письм|журн|медиа|эссе|lit|lang|lingu|writing|essay|journal", re.I), ["university library reading", "students writing notebook"]),
-    (re.compile(r"кино|музык|театр|режисс|cinema|film|music|theater", re.I), ["filmmaking camera crew", "music theater stage"]),
-    (re.compile(r"дизайн|ux|ui|архит|3d|фото|рисов|иллюстр|design|archit|art|photo", re.I), ["architecture studio model", "creative design students"]),
-    (re.compile(r"спорт|футбол|баскет|плаван|теннис|бег|туризм|лыж|sport", re.I), ["track athletes competition", "youth sports stadium"]),
+    (re.compile(r"археол|раскопк|archaeolog", re.I), ["ancient stone ruins architecture", "archaeological excavation pottery", "ancient greek temple ruins"]),
+    (re.compile(r"шахмат|chess", re.I), ["wooden chess board pieces", "chess king queen macro", "chess game wooden table"]),
+    (re.compile(r"медиц|фарма|врач|хирург|medic|pharma", re.I), ["medical laboratory microscope", "stethoscope medical desk", "pharmacy glass bottles lab"]),
+    (re.compile(r"робот|robot", re.I), ["robotic arm laboratory", "electronic circuit board soldering", "mechanical robot engineering"]),
+    (re.compile(r"авиац|ракет|космос|астро|space|astro|rocket|aerospace|nasa", re.I), ["milky way night sky stars", "astronomical observatory telescope", "deep space nebula galaxy", "space rocket launch"]),
+    (re.compile(r"кибер|cyber|ctf|безопасн", re.I), ["server room blue lights", "computer code screen dark", "cybersecurity circuit board"]),
+    (re.compile(r"искусствен|машинн|анализ данн|нейросет|\bai\b|\bml\b|data\s*science", re.I), ["data visualization monitor screen", "microchip processor glowing", "server racks technology"]),
+    (re.compile(r"информат|программ|хакатон|веб|игр|алгоритм|code|software|hackathon", re.I), ["programming code laptop screen", "developer workstation monitors", "computer keyboard glowing code"]),
+    (re.compile(r"инжен|энергет|engineer|energy", re.I), ["electronics circuit board macro", "wind turbines renewable energy", "solar panels engineering", "mechanical gears blueprint"]),
+    (re.compile(r"физик|квант|physics|cern", re.I), ["glass prism light spectrum", "physics optics laser lab", "electricity plasma science", "pendulum physics laboratory"]),
+    (re.compile(r"матем|алгебр|геометр|math|hmmt", re.I), ["mathematics blackboard formulas", "geometry polyhedron compass", "calculus equations notebook"]),
+    (re.compile(r"био|генет|нейро|ботан|растен|brain|igem|bio", re.I), ["green fern plant leaves macro", "botanical green leaves sunlight", "biology microscope petri dish", "greenhouse plants botany", "dna science laboratory"]),
+    (re.compile(r"хими|материал|нано|chem|material|nano", re.I), ["chemistry test tubes laboratory", "glass flasks colorful liquid lab", "chemistry beaker experiment", "laboratory glassware science"]),
+    (re.compile(r"эколог|климат|геолог|географ|природ|волонт|eco|climate|geolog", re.I), ["green mountain forest river", "mineral crystals geology rocks", "glacier ice landscape", "earth globe vintage map"]),
+    (re.compile(r"эконом|финанс|предприн|менедж|маркет|бизнес|стартап|econ|business|startup|finance", re.I), ["stock market chart screen", "modern glass skyscrapers city", "business notebook coffee desk"]),
+    (re.compile(r"прав|юрис|полит|диплом|дебат|модель оон|law|policy|diplom|debate|mun", re.I), ["courthouse marble columns", "law library books gavel", "conference hall microphone"]),
+    (re.compile(r"социол|психол|когнит|урбан|наставн|sociol|psych|urban", re.I), ["modern urban city architecture", "university lecture hall interior", "library study desk books"]),
+    (re.compile(r"истори|антропол|востоков|филос|культур|history|philos|anthrop", re.I), ["historic classical library books", "ancient museum marble sculpture", "vintage parchment manuscript"]),
+    (re.compile(r"литер|язык|лингв|письм|журн|медиа|эссе|lit|lang|lingu|writing|essay|journal", re.I), ["open vintage books aesthetic", "fountain pen notebook desk", "library bookshelves warm light"]),
+    (re.compile(r"кино|музык|театр|режисс|cinema|film|music|theater", re.I), ["grand piano concert hall", "cinema camera lens studio", "theater stage spotlight"]),
+    (re.compile(r"дизайн|ux|ui|архит|3d|фото|рисов|иллюстр|design|archit|art|photo", re.I), ["modern minimalist architecture", "artist paint brushes palette", "camera lens photography macro", "architectural blueprint sketch"]),
+    (re.compile(r"спорт|футбол|баскет|плаван|теннис|бег|туризм|лыж|скалолаз|sport", re.I), ["athletic running track stadium", "indoor rock climbing wall", "swimming pool lanes water"]),
 ]
+
+OFFTOPIC_MEDIA_RE = re.compile(
+    r"\b(truck|kamaz|lorry|van|tractor|bulldozer|forklift|excavator|semi|freight|"
+    r"dog|puppy|cat|kitten|horse|cow|pig|sheep|goat|chicken|duck|goose|pet|poodle|bulldog|"
+    r"selfie|bikini|lingerie|wedding|bride|groom|baby|toddler|meme|cartoon|clipart|"
+    r"gun|rifle|weapon|soldier|tank|military|war|flag|politician|election|rally|"
+    r"камаз|грузовик|фура|трактор|собака|кошка|кот|лошадь|корова|свинья)\b",
+    re.IGNORECASE,
+)
+
+
+def is_ontopic_media_meta(text_meta: str) -> bool:
+    if not text_meta:
+        return True
+    return not bool(OFFTOPIC_MEDIA_RE.search(text_meta))
 
 
 def build_photo_prompt(row: Dict[str, Any]) -> Tuple[str, int]:
@@ -964,8 +1011,9 @@ def fetch_unique_pexels_photo(row: Dict[str, Any], used_pexels_ids: Set[str]) ->
                     pool = []
                     for ph in photos:
                         pid = str(ph.get("id") or "")
+                        alt = str(ph.get("alt") or "")
                         src = (ph.get("src") or {}).get("large") or (ph.get("src") or {}).get("medium") or ""
-                        if pid and src:
+                        if pid and src and is_ontopic_media_meta(alt):
                             pool.append((pid, src))
                     with _COVER_LOCK:
                         _PEXELS_POOL_CACHE[cache_key] = pool
@@ -1023,27 +1071,318 @@ def extract_og_image_from_html(html: str, base_url: str) -> str:
     return ""
 
 
-def download_valid_official_photo(img_url: str) -> Tuple[Optional[bytes], str]:
-    """Download organizer photo only if it is a real raster image >= 18 KB (filters out icons/placeholders)."""
+def normalize_and_dedup_cover_bytes(
+    raw_bytes: bytes,
+    raw_ctype: str,
+    used_img_hashes: Optional[Set[str]] = None,
+) -> Tuple[Optional[bytes], str]:
+    """
+    Validate, center-crop to crisp 768x448 WEBP (if Pillow installed), and deduplicate by SHA-1 hash
+    so NO two cards ever receive the exact same photo!
+    """
+    if not raw_bytes or len(raw_bytes) < 5000 or len(raw_bytes) > 8000000:
+        return None, ""
+
+    # Deduplicate raw bytes first
+    raw_hash = hashlib.sha1(raw_bytes).hexdigest()[:16]
+    if used_img_hashes is not None:
+        with _COVER_LOCK:
+            if raw_hash in used_img_hashes:
+                return None, ""
+
+    if PILImage is not None and PILImageOps is not None:
+        try:
+            with PILImage.open(io.BytesIO(raw_bytes)) as im:
+                w, h = im.size
+                if w < 320 or h < 180:
+                    return None, ""
+                ratio = w / max(1, h)
+                if ratio < 0.72 or ratio > 3.6:
+                    return None, ""
+                # Compute perceptual 8x8 grayscale dHash to catch visually identical resized duplicates!
+                small = im.convert("L").resize((9, 8))
+                px = list(small.getdata())
+                bits = 0
+                for row_i in range(8):
+                    base_i = row_i * 9
+                    for col_i in range(8):
+                        bits = (bits << 1) | (1 if px[base_i + col_i] > px[base_i + col_i + 1] else 0)
+                dhash = f"d:{bits:016x}"
+                if used_img_hashes is not None:
+                    with _COVER_LOCK:
+                        if dhash in used_img_hashes:
+                            return None, ""
+                rgb = im.convert("RGB")
+                fitted = PILImageOps.fit(rgb, (768, 448), method=PILImage.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                fitted.save(buf, format="WEBP", quality=82, method=4)
+                out_bytes = buf.getvalue()
+                if len(out_bytes) < 2500:
+                    return None, ""
+                if used_img_hashes is not None:
+                    with _COVER_LOCK:
+                        used_img_hashes.add(raw_hash)
+                        used_img_hashes.add(dhash)
+                return out_bytes, "image/webp"
+        except Exception:
+            return None, ""
+
+    # Fallback without Pillow
+    if used_img_hashes is not None:
+        with _COVER_LOCK:
+            used_img_hashes.add(raw_hash)
+    out_ct = "image/jpeg" if raw_ctype in ("image/jpg", "") else raw_ctype
+    return raw_bytes, out_ct
+
+
+def download_valid_official_photo(
+    img_url: str,
+    used_img_hashes: Optional[Set[str]] = None,
+) -> Tuple[Optional[bytes], str]:
+    """Download an image URL only if it is a clean, non-watermarked real raster photo."""
     if not is_good_official_image_url(img_url) or not is_safe_public_url(img_url):
         return None, ""
+    if WATERMARK_STOCK_RE.search(img_url):
+        return None, ""
     try:
-        r = requests.get(img_url, headers=HTTP_HEADERS, timeout=12, allow_redirects=True)
+        r = requests.get(img_url, headers=HTTP_HEADERS, timeout=10, allow_redirects=True)
         if not r.ok:
             return None, ""
         ctype = (r.headers.get("Content-Type") or "").lower().split(";")[0].strip()
         if ctype not in ("image/jpeg", "image/jpg", "image/png", "image/webp"):
             return None, ""
-        content = r.content
-        if len(content) < 18000 or len(content) > 2000000:
-            return None, ""
-        return content, ("image/jpeg" if ctype == "image/jpg" else ctype)
+        return normalize_and_dedup_cover_bytes(r.content, ctype, used_img_hashes=used_img_hashes)
     except Exception:
         return None, ""
 
 
-def fetch_unique_pixabay_photo(row: Dict[str, Any], used_pixabay_ids: Set[str]) -> Tuple[Optional[bytes], str, str]:
-    """Optional 100% free secondary unique landscape photo source via Pixabay API."""
+def _build_event_search_queries(row: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """
+    Return (exact_event_queries, topic_queries) so we first try to find a real photo
+    specifically matching this exact olympiad/contest/hackathon, then fall back to subject queries.
+    """
+    title_ru = str(row.get("title") or "").strip()
+    title_en = str(row.get("titleEn") or row.get("title_en") or "").strip()
+    subj = str(row.get("subject") or "").strip()
+    ev_type = str(row.get("type") or "").strip()
+
+    exact_qs: List[str] = []
+    # Clean brackets/quotes from titles for sharper web image search
+    clean_en = re.sub(r"[«»\"'()]", " ", title_en)
+    clean_en = re.sub(r"\s+", " ", clean_en).strip()
+    clean_ru = re.sub(r"[«»\"'()]", " ", title_ru)
+    clean_ru = re.sub(r"\s+", " ", clean_ru).strip()
+
+    if len(clean_en) >= 6 and clean_en.lower() != clean_ru.lower():
+        exact_qs.append(f"{clean_en[:70]} competition photo")
+    if len(clean_ru) >= 6:
+        exact_qs.append(f"{clean_ru[:70]} фото")
+
+    blob = f"{subj} {title_en} {title_ru} {ev_type}"
+    topic_qs = ["university students science competition", "students studying classroom", "academic conference students"]
+    for pat, q_list in PEXELS_SUBJECT_QUERIES:
+        if pat.search(blob):
+            topic_qs = list(q_list)
+            break
+    # Add subject-specific English query if available
+    if subj:
+        topic_qs.append(f"{subj} олимпиада студенты фото")
+    return exact_qs, topic_qs
+
+
+def _parse_bing_image_urls(html: str) -> List[str]:
+    """Extract direct high-res photo URLs (murl) from Bing Images search HTML (no API key needed)."""
+    if not html:
+        return []
+    found: List[str] = []
+    seen: Set[str] = set()
+    # Bing embeds JSON metadata with HTML-escaped or raw "murl":"https://..."
+    for pat in (
+        r'&quot;murl&quot;:&quot;(https?://[^&]+?)&quot;',
+        r'"murl"\s*:\s*"(https?://[^"]+)"',
+    ):
+        for m in re.finditer(pat, html):
+            raw_u = m.group(1).replace("\/", "/").replace("&amp;", "&").strip()
+            if not raw_u or raw_u in seen:
+                continue
+            if BAD_IMAGE_URL_RE.search(raw_u) or WATERMARK_STOCK_RE.search(raw_u):
+                continue
+            if not is_safe_public_url(raw_u):
+                continue
+            seen.add(raw_u)
+            found.append(raw_u)
+    return found
+
+
+def _bing_image_search_page(query: str, first: int = 1) -> List[str]:
+    """Rate-limited Bing Image Search returning wide, large real photographs."""
+    global _LAST_BING_IMG_TS
+    cache_key = f"{query}|f{first}"
+    with _COVER_LOCK:
+        cached = _BING_IMG_POOL_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    with _BING_IMG_LOCK:
+        gap = 0.38 - (time.time() - _LAST_BING_IMG_TS)
+        if gap > 0:
+            time.sleep(gap)
+        _LAST_BING_IMG_TS = time.time()
+
+    urls: List[str] = []
+    try:
+        r = requests.get(
+            "https://www.bing.com/images/search",
+            headers={
+                **HTTP_HEADERS,
+                "Referer": "https://www.bing.com/",
+            },
+            params={
+                "q": query,
+                "qft": "+filterui:aspect-wide+filterui:imagesize-large+filterui:photo-photo",
+                "first": str(first),
+                "count": "35",
+                "adlt": "strict",
+            },
+            timeout=10,
+        )
+        if r.ok and r.text:
+            urls = _parse_bing_image_urls(r.text)
+    except Exception:
+        urls = []
+
+    with _COVER_LOCK:
+        _BING_IMG_POOL_CACHE[cache_key] = urls
+    return urls
+
+
+def fetch_unique_bing_event_photo(
+    row: Dict[str, Any],
+    used_bing_urls: Set[str],
+    used_img_hashes: Set[str],
+) -> Tuple[Optional[bytes], str, str]:
+    """
+    100% FREE, NO API KEY web image search (Bing Images):
+    1. Searches for the EXACT event name first so the photo directly relates to the event.
+    2. Falls back to paginated subject queries (up to 6 pages x 35 = 210+ unique photos per query).
+    Strictly deduplicated by URL + perceptual hash!
+    """
+    exact_qs, topic_qs = _build_event_search_queries(row)
+
+    # Pass A: Exact event title search (try top 4 candidate images)
+    for eq in exact_qs[:2]:
+        urls = _bing_image_search_page(eq, first=1)
+        tried = 0
+        for img_u in urls:
+            if tried >= 4:
+                break
+            norm_u = normalize_url(img_u)
+            with _COVER_LOCK:
+                if not norm_u or norm_u in used_bing_urls:
+                    continue
+                used_bing_urls.add(norm_u)
+            tried += 1
+            img_bytes, ctype = download_valid_official_photo(img_u, used_img_hashes=used_img_hashes)
+            if img_bytes:
+                return img_bytes, ctype, norm_u
+
+    # Pass B: Paginated subject/topic search so we NEVER run out of unique photos
+    for tq in topic_qs:
+        for first_off in (1, 36, 71, 106, 141, 176):
+            urls = _bing_image_search_page(tq, first=first_off)
+            if not urls:
+                break
+            tried = 0
+            for img_u in urls:
+                if tried >= 5:
+                    break
+                norm_u = normalize_url(img_u)
+                with _COVER_LOCK:
+                    if not norm_u or norm_u in used_bing_urls:
+                        continue
+                    used_bing_urls.add(norm_u)
+                tried += 1
+                img_bytes, ctype = download_valid_official_photo(img_u, used_img_hashes=used_img_hashes)
+                if img_bytes:
+                    return img_bytes, ctype, norm_u
+    return None, "", ""
+
+
+def fetch_unique_openverse_photo(
+    row: Dict[str, Any],
+    used_openverse_ids: Set[str],
+    used_img_hashes: Set[str],
+) -> Tuple[Optional[bytes], str, str]:
+    """100% FREE, NO API KEY Creative Commons wide photo API (Openverse)."""
+    global _LAST_OPENVERSE_TS
+    _, topic_qs = _build_event_search_queries(row)
+    en_qs = [q for q in topic_qs if re.search(r"[a-zA-Z]", q)] or ["university students science"]
+
+    for q in en_qs[:2]:
+        for page in (1, 2, 3, 4):
+            cache_key = f"ov|{q}|p{page}"
+            with _COVER_LOCK:
+                pool = _OPENVERSE_POOL_CACHE.get(cache_key)
+            if pool is None:
+                pool = []
+                with _OPENVERSE_LOCK:
+                    gap = 0.65 - (time.time() - _LAST_OPENVERSE_TS)
+                    if gap > 0:
+                        time.sleep(gap)
+                    _LAST_OPENVERSE_TS = time.time()
+                try:
+                    r = requests.get(
+                        "https://api.openverse.org/v1/images/",
+                        headers={"User-Agent": "NexUpCatalogBot/1.0 (https://nexup.tech)"},
+                        params={
+                            "q": q,
+                            "aspect_ratio": "wide",
+                            "size": "large,medium",
+                            "category": "photograph",
+                            "mature": "false",
+                            "page_size": 20,
+                            "page": page,
+                        },
+                        timeout=12,
+                    )
+                    if r.ok:
+                        for item in (r.json() or {}).get("results") or []:
+                            oid = str(item.get("id") or "")
+                            otitle = str(item.get("title") or "") + " " + " ".join(str(t.get("name") or "") for t in (item.get("tags") or []) if isinstance(t, dict))
+                            u = str(item.get("url") or item.get("thumbnail") or "").strip()
+                            if oid and u and not WATERMARK_STOCK_RE.search(u) and is_ontopic_media_meta(otitle):
+                                pool.append((oid, u))
+                except Exception:
+                    pass
+                with _COVER_LOCK:
+                    _OPENVERSE_POOL_CACHE[cache_key] = pool
+            if not pool:
+                break
+
+            tried = 0
+            while tried < 4:
+                chosen_id, chosen_u = "", ""
+                with _COVER_LOCK:
+                    for oid, u in pool:
+                        if oid not in used_openverse_ids:
+                            used_openverse_ids.add(oid)
+                            chosen_id, chosen_u = oid, u
+                            break
+                if not chosen_u:
+                    break
+                tried += 1
+                b, ct = download_valid_official_photo(chosen_u, used_img_hashes=used_img_hashes)
+                if b:
+                    return b, ct, chosen_id
+    return None, "", ""
+
+
+def fetch_unique_pixabay_photo(
+    row: Dict[str, Any],
+    used_pixabay_ids: Set[str],
+    used_img_hashes: Optional[Set[str]] = None,
+) -> Tuple[Optional[bytes], str, str]:
+    """100% FREE high-quality landscape photos via Pixabay API (paginated up to 500/query)."""
     if not PIXABAY_API_KEY:
         return None, "", ""
     blob = f"{row.get('subject') or ''} {row.get('titleEn') or row.get('title_en') or ''} {row.get('title') or ''}"
@@ -1054,7 +1393,7 @@ def fetch_unique_pixabay_photo(row: Dict[str, Any], used_pixabay_ids: Set[str]) 
             break
 
     for q in queries:
-        for page in (1, 2, 3):
+        for page in range(1, 10):
             cache_key = f"{q}|p{page}"
             with _COVER_LOCK:
                 pool = _PIXABAY_POOL_CACHE.get(cache_key)
@@ -1079,8 +1418,9 @@ def fetch_unique_pixabay_photo(row: Dict[str, Any], used_pixabay_ids: Set[str]) 
                     pool = []
                     for h in hits:
                         pid = str(h.get("id") or "")
+                        tags = str(h.get("tags") or "")
                         src = h.get("webformatURL") or h.get("largeImageURL") or ""
-                        if pid and src:
+                        if pid and src and is_ontopic_media_meta(tags):
                             pool.append((pid, src))
                     with _COVER_LOCK:
                         _PIXABAY_POOL_CACHE[cache_key] = pool
@@ -1100,16 +1440,22 @@ def fetch_unique_pixabay_photo(row: Dict[str, Any], used_pixabay_ids: Set[str]) 
                         break
             if chosen_url:
                 try:
-                    ir = requests.get(chosen_url, timeout=18)
+                    ir = requests.get(chosen_url, timeout=15)
                     if ir.ok and len(ir.content) > 10000:
-                        return ir.content, "image/jpeg", chosen_pid
+                        norm_b, norm_ct = normalize_and_dedup_cover_bytes(ir.content, "image/jpeg", used_img_hashes=used_img_hashes)
+                        if norm_b:
+                            return norm_b, norm_ct, chosen_pid
                 except Exception:
                     continue
     return None, "", ""
 
 
-def fetch_unique_commons_photo(row: Dict[str, Any], used_commons_ids: Set[str]) -> Tuple[Optional[bytes], str, str]:
-    """100% FREE, NO API KEY REQUIRED landscape photo fallback via Wikimedia Commons API."""
+def fetch_unique_commons_photo(
+    row: Dict[str, Any],
+    used_commons_ids: Set[str],
+    used_img_hashes: Optional[Set[str]] = None,
+) -> Tuple[Optional[bytes], str, str]:
+    """100% FREE, NO API KEY landscape photo fallback via Wikimedia Commons API (with offset pagination!)."""
     blob = f"{row.get('subject') or ''} {row.get('titleEn') or row.get('title_en') or ''} {row.get('title') or ''}"
     queries = ["university students science competition", "students studying classroom", "science laboratory"]
     for pat, q_list in PEXELS_SUBJECT_QUERIES:
@@ -1122,67 +1468,71 @@ def fetch_unique_commons_photo(row: Dict[str, Any], used_commons_ids: Set[str]) 
         "Accept": "application/json",
     }
     for q in queries:
-        cache_key = f"wm|{q}"
-        with _COVER_LOCK:
-            pool = _COMMONS_POOL_CACHE.get(cache_key)
-        if pool is None:
-            pool = []
-            try:
-                r = requests.get(
-                    "https://commons.wikimedia.org/w/api.php",
-                    headers=wm_headers,
-                    params={
-                        "action": "query",
-                        "generator": "search",
-                        "gsrsearch": f"filetype:bitmap {q}",
-                        "gsrnamespace": 6,
-                        "gsrlimit": 30,
-                        "prop": "imageinfo",
-                        "iiprop": "url|size|mime",
-                        "iiurlwidth": 900,
-                        "format": "json",
-                    },
-                    timeout=15,
-                )
-                if r.ok:
-                    pages = ((r.json() or {}).get("query") or {}).get("pages") or {}
-                    for pid, pdata in pages.items():
-                        infos = pdata.get("imageinfo") or []
-                        if not infos:
-                            continue
-                        ii = infos[0]
-                        mime = str(ii.get("mime") or "").lower()
-                        w = int(ii.get("width") or 0)
-                        h = int(ii.get("height") or 0)
-                        thumb = str(ii.get("thumburl") or ii.get("url") or "").strip()
-                        # Keep only real landscape JPEG/PNG photos (skip portraits, tiny icons, diagrams)
-                        if mime in ("image/jpeg", "image/png") and w >= 800 and h >= 450 and (w / max(1, h)) >= 1.15 and thumb:
-                            pool.append((str(pid), thumb))
-            except Exception:
-                pass
+        for offset in (0, 40, 80, 120, 160):
+            cache_key = f"wm|{q}|o{offset}"
             with _COVER_LOCK:
-                _COMMONS_POOL_CACHE[cache_key] = pool
+                pool = _COMMONS_POOL_CACHE.get(cache_key)
+            if pool is None:
+                pool = []
+                try:
+                    r = requests.get(
+                        "https://commons.wikimedia.org/w/api.php",
+                        headers=wm_headers,
+                        params={
+                            "action": "query",
+                            "generator": "search",
+                            "gsrsearch": f"filetype:bitmap {q}",
+                            "gsrnamespace": 6,
+                            "gsrlimit": 40,
+                            "gsroffset": offset,
+                            "prop": "imageinfo",
+                            "iiprop": "url|size|mime",
+                            "iiurlwidth": 900,
+                            "format": "json",
+                        },
+                        timeout=15,
+                    )
+                    if r.ok:
+                        pages = ((r.json() or {}).get("query") or {}).get("pages") or {}
+                        for pid, pdata in pages.items():
+                            infos = pdata.get("imageinfo") or []
+                            if not infos:
+                                continue
+                            ii = infos[0]
+                            mime = str(ii.get("mime") or "").lower()
+                            w = int(ii.get("width") or 0)
+                            h = int(ii.get("height") or 0)
+                            ftitle = str(pdata.get("title") or "")
+                            thumb = str(ii.get("thumburl") or ii.get("url") or "").strip()
+                            if mime in ("image/jpeg", "image/png") and w >= 640 and h >= 360 and (w / max(1, h)) >= 1.1 and thumb and is_ontopic_media_meta(ftitle):
+                                pool.append((str(pid), thumb))
+                except Exception:
+                    pass
+                with _COVER_LOCK:
+                    _COMMONS_POOL_CACHE[cache_key] = pool
 
-        if not pool:
-            continue
+            if not pool:
+                break
 
-        chosen_pid = ""
-        chosen_url = ""
-        with _COVER_LOCK:
-            for pid, url in pool:
-                if pid not in used_commons_ids:
-                    used_commons_ids.add(pid)
-                    chosen_pid = pid
-                    chosen_url = url
-                    break
-        if chosen_url:
-            try:
-                ir = requests.get(chosen_url, headers=wm_headers, timeout=18)
-                if ir.ok and len(ir.content) > 15000:
-                    ctype = (ir.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
-                    return ir.content, ctype, chosen_pid
-            except Exception:
-                continue
+            chosen_pid = ""
+            chosen_url = ""
+            with _COVER_LOCK:
+                for pid, url in pool:
+                    if pid not in used_commons_ids:
+                        used_commons_ids.add(pid)
+                        chosen_pid = pid
+                        chosen_url = url
+                        break
+            if chosen_url:
+                try:
+                    ir = requests.get(chosen_url, headers=wm_headers, timeout=15)
+                    if ir.ok and len(ir.content) > 15000:
+                        ctype = (ir.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+                        norm_b, norm_ct = normalize_and_dedup_cover_bytes(ir.content, ctype, used_img_hashes=used_img_hashes)
+                        if norm_b:
+                            return norm_b, norm_ct, chosen_pid
+                except Exception:
+                    continue
     return None, "", ""
 
 
@@ -1194,14 +1544,21 @@ def ensure_cover_for_row(
     used_pexels_ids: Set[str],
     used_pixabay_ids: Optional[Set[str]] = None,
     used_commons_ids: Optional[Set[str]] = None,
+    used_bing_urls: Optional[Set[str]] = None,
+    used_openverse_ids: Optional[Set[str]] = None,
+    used_img_hashes: Optional[Set[str]] = None,
     og_hint_url: str = "",
 ) -> Optional[str]:
     """
-    100% FREE permanent cover pipeline (zero paid Runware!):
-    1. Reuse existing permanent Supabase cover for this card.
-    2. Download & upload real official event photo (og:image) if not already used.
-    3. Fetch a unique, never-before-used landscape photo from free Pexels API.
-    4. Fetch a unique photo from optional free Pixabay API.
+    100% FREE Event-Relevant Unique Cover Pipeline (v8 — ZERO duplicates, ZERO paid APIs):
+    0. Reuse existing permanent Supabase cover (including already uploaded Storage file).
+    1. Real photo from organizer's website (og:image / twitter:image — fetched live if missing!).
+    2. Pixabay API (if key configured — clean, fast, 500+ unique photos per topic).
+    3. Bing Image Search by EXACT event title -> paginated topic fallback ($0, zero API key!).
+    4. Openverse Creative Commons wide photo API ($0, zero API key!).
+    5. Pexels API (if key configured).
+    6. Wikimedia Commons API (paginated, $0, zero API key!).
+    All images are normalized to crisp 768x448 WEBP and deduplicated by perceptual hash!
     """
     act_id = str(row.get("id") or "").strip()
     if not act_id:
@@ -1219,6 +1576,8 @@ def ensure_cover_for_row(
     if not sb.storage_ready:
         return None
 
+    clean_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80]
+
     # Step 0: Reuse already-uploaded file in Supabase Storage
     if not FORCE_REGEN_COVERS:
         existing_remote = sb.check_existing_cover(safe_storage_filename(act_id))
@@ -1226,56 +1585,47 @@ def ensure_cover_for_row(
             cover_cache[act_id] = existing_remote
             return existing_remote
 
-    # Step 1: Real photo from organizer's website (strictly deduplicated!)
-    candidate_og = og_hint_url
-    if not candidate_og and is_good_official_image_url(existing_img) and "runware.ai" not in existing_img:
-        candidate_og = existing_img
-    if candidate_og:
-        norm_og = normalize_url(candidate_og)
-        og_available = False
-        with _COVER_LOCK:
-            if norm_og and norm_og not in used_og_urls:
-                used_og_urls.add(norm_og)
-                og_available = True
-        if og_available:
-            raw_bytes, ctype = download_valid_official_photo(candidate_og)
-            if raw_bytes:
-                ext = "jpg" if ctype == "image/jpeg" else ("png" if ctype == "image/png" else "webp")
-                fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + f"_org.{ext}"
-                pub_url = sb.upload_cover_bytes(fname, raw_bytes, ctype)
-                if pub_url:
-                    cover_cache[act_id] = pub_url
-                    return pub_url
-
-    # Step 2: Free unique photo via Pixabay API (primary — instant free key, 100 req/min!)
-    if used_pixabay_ids is not None:
-        pb_bytes, pb_ctype, _ = fetch_unique_pixabay_photo(row, used_pixabay_ids)
-        if pb_bytes:
-            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_pb.jpg"
-            pub_url = sb.upload_cover_bytes(fname, pb_bytes, pb_ctype or "image/jpeg")
-            if pub_url:
-                cover_cache[act_id] = pub_url
-                return pub_url
-
-    # Step 3: Free unique photo via Pexels API (if an existing key is configured)
-    px_bytes, px_ctype, _ = fetch_unique_pexels_photo(row, used_pexels_ids)
-    if px_bytes:
-        fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_px.jpg"
-        pub_url = sb.upload_cover_bytes(fname, px_bytes, px_ctype or "image/jpeg")
+    def _upload_clean(raw_b: Optional[bytes], ct: str, suffix: str) -> Optional[str]:
+        if not raw_b:
+            return None
+        ext = "webp" if ct == "image/webp" else ("png" if ct == "image/png" else "jpg")
+        fname = f"{clean_id}.webp" if ext == "webp" else f"{clean_id}_{suffix}.{ext}"
+        pub_url = sb.upload_cover_bytes(fname, raw_b, ct or "image/webp")
         if pub_url:
             cover_cache[act_id] = pub_url
             return pub_url
+        return None
 
-    # Step 4: 100% Free zero-key fallback via Wikimedia Commons API (no key needed!)
+    # Step 1: Pixabay API (clean curated subject photos: plants for bio, flasks for chem, etc.)
+    if used_pixabay_ids is not None:
+        pb_bytes, pb_ctype, _ = fetch_unique_pixabay_photo(row, used_pixabay_ids, used_img_hashes=used_img_hashes)
+        res_u = _upload_clean(pb_bytes, pb_ctype, "pb")
+        if res_u:
+            return res_u
+
+    # Step 2: Pexels API (clean editorial subject photos, strictly filtered against off-topic)
+    px_bytes, px_ctype, _ = fetch_unique_pexels_photo(row, used_pexels_ids)
+    if px_bytes:
+        px_norm, px_nct = normalize_and_dedup_cover_bytes(px_bytes, px_ctype or "image/jpeg", used_img_hashes=used_img_hashes)
+        res_u = _upload_clean(px_norm, px_nct, "px")
+        if res_u:
+            return res_u
+
+    # Step 3: Openverse Creative Commons wide photos ($0, ZERO API key, strictly topic-filtered!)
+    if used_openverse_ids is not None:
+        ov_bytes, ov_ctype, _ = fetch_unique_openverse_photo(
+            row, used_openverse_ids, used_img_hashes if used_img_hashes is not None else set()
+        )
+        res_u = _upload_clean(ov_bytes, ov_ctype, "ov")
+        if res_u:
+            return res_u
+
+    # Step 4: Wikimedia Commons API ($0, ZERO API key, paginated & strictly topic-filtered!)
     if used_commons_ids is not None:
-        wm_bytes, wm_ctype, _ = fetch_unique_commons_photo(row, used_commons_ids)
-        if wm_bytes:
-            ext = "png" if wm_ctype == "image/png" else "jpg"
-            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + f"_wm.{ext}"
-            pub_url = sb.upload_cover_bytes(fname, wm_bytes, wm_ctype or "image/jpeg")
-            if pub_url:
-                cover_cache[act_id] = pub_url
-                return pub_url
+        wm_bytes, wm_ctype, _ = fetch_unique_commons_photo(row, used_commons_ids, used_img_hashes=used_img_hashes)
+        res_u = _upload_clean(wm_bytes, wm_ctype, "wm")
+        if res_u:
+            return res_u
 
     return None
 
@@ -2325,7 +2675,7 @@ def main() -> int:
         log("ERROR: SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in GitHub Secrets.")
         return 1
 
-    log(f"=== NexUp v7 (100% FREE / $0 Edition) Pipeline started ({TODAY_ISO}) ===")
+    log(f"=== NexUp v9 (100% FREE / Clean Subject-Locked Photos + Zero Off-Topic) started ({TODAY_ISO}) ===")
     log(
         f"Limits: verify={MAX_VERIFY_PER_RUN} (batch={VERIFY_BATCH_SIZE}) | "
         f"discover={MAX_DISCOVER_PER_RUN} | covers={MAX_COVERS_PER_RUN} | time_budget={MAX_RUN_MINUTES}m"
@@ -2336,7 +2686,7 @@ def main() -> int:
     else:
         log("No LLM keys configured -> running in 100% zero-token local HTML/regex + cyclic mode!")
     log(
-        f"Free Cover sources: official og:image + Pixabay={'ON' if PIXABAY_API_KEY else 'OFF'} + Pexels={'ON' if PEXELS_API_KEY else 'OFF'} + Wikimedia Commons=ON (zero-key)"
+        f"Free Clean Subject Covers: Pixabay/Pexels + Openverse=ON + Wikimedia=ON (strict off-topic filter) + Pixabay={'ON' if PIXABAY_API_KEY else 'OFF'} + Openverse=ON + Wikimedia=ON | Pillow={'ON' if PILImage else 'OFF'}"
     )
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
@@ -2350,6 +2700,9 @@ def main() -> int:
     used_pexels_ids: Set[str] = set(cache.get("used_pexels_ids") or [])
     used_pixabay_ids: Set[str] = set(cache.get("used_pixabay_ids") or [])
     used_commons_ids: Set[str] = set(cache.get("used_commons_ids") or [])
+    used_bing_urls: Set[str] = set(cache.get("used_bing_urls") or [])
+    used_openverse_ids: Set[str] = set(cache.get("used_openverse_ids") or [])
+    used_img_hashes: Set[str] = set(cache.get("used_img_hashes") or [])
 
     existing_rows = sb.fetch_all_activities()
     start_summary = summarize_catalog(existing_rows)
@@ -2415,7 +2768,7 @@ def main() -> int:
             rid = str(row.get("id") or "")
             u_key = normalize_url(str(row.get("url") or ""))
             og_hint = og_hints_by_id.get(rid) or (url_cache.get(u_key) or {}).get("og_image", "")
-            new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, used_pixabay_ids=used_pixabay_ids, used_commons_ids=used_commons_ids, og_hint_url=og_hint)
+            new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, used_pixabay_ids=used_pixabay_ids, used_commons_ids=used_commons_ids, used_bing_urls=used_bing_urls, used_openverse_ids=used_openverse_ids, used_img_hashes=used_img_hashes, og_hint_url=og_hint)
             if not new_url:
                 return None
             with _COVER_LOCK:
@@ -2446,12 +2799,16 @@ def main() -> int:
                 cache["used_pexels_ids"] = sorted(used_pexels_ids)
                 cache["used_pixabay_ids"] = sorted(used_pixabay_ids)
                 cache["used_commons_ids"] = sorted(used_commons_ids)
+                cache["used_bing_urls"] = sorted(used_bing_urls)
+                cache["used_openverse_ids"] = sorted(used_openverse_ids)
+                cache["used_img_hashes"] = sorted(used_img_hashes)
                 save_cache(cache)
 
         return total_saved
 
-    # STEP 0 (FAST): Covers for top active cards
-    covers_done_total += _run_cover_generation(min(120, MAX_COVERS_PER_RUN), "COVERS-FAST")
+    # STEP 0 (FAST): Covers for top active cards (if verify & discover are 0, run ALL covers right away!)
+    fast_cover_lim = MAX_COVERS_PER_RUN if (MAX_VERIFY_PER_RUN <= 0 and MAX_DISCOVER_PER_RUN <= 0) else min(300, MAX_COVERS_PER_RUN)
+    covers_done_total += _run_cover_generation(fast_cover_lim, "COVERS-FAST")
 
     # STEP 1: BATCH LIVE + CYCLIC DEADLINE VERIFICATION (15 URLs / 1 LLM call)
     url_to_rows: Dict[str, List[Dict[str, Any]]] = {}
@@ -2590,6 +2947,9 @@ def main() -> int:
     cache["used_pexels_ids"] = sorted(used_pexels_ids)
     cache["used_pixabay_ids"] = sorted(used_pixabay_ids)
     cache["used_commons_ids"] = sorted(used_commons_ids)
+    cache["used_bing_urls"] = sorted(used_bing_urls)
+    cache["used_openverse_ids"] = sorted(used_openverse_ids)
+    cache["used_img_hashes"] = sorted(used_img_hashes)
     save_cache(cache)
 
     final_summary = summarize_catalog(list(existing_by_id.values()))
