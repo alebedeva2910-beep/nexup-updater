@@ -58,6 +58,8 @@ CACHE_SCHEMA_VER = 5
 # Free LLM providers (add any 1 or more to GitHub Secrets — all have $0 free tiers!)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+SAMBANOVA_API_KEY = os.environ.get("SAMBANOVA_API_KEY", "").strip()
+NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "").strip()
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 CUSTOM_LLM_BASE_URL = os.environ.get("CUSTOM_LLM_BASE_URL", "").strip().rstrip("/")
@@ -118,6 +120,26 @@ def build_free_llm_endpoints() -> List[Dict[str, Any]]:
                 "model": m,
                 "extra_headers": {},
             })
+    if SAMBANOVA_API_KEY:
+        for m in ("Meta-Llama-3.3-70B-Instruct", "gpt-oss-120b"):
+            specs.append({
+                "id": f"sambanova:{m}",
+                "provider": "sambanova",
+                "url": "https://api.sambanova.ai/v1/chat/completions",
+                "api_key": SAMBANOVA_API_KEY,
+                "model": m,
+                "extra_headers": {},
+            })
+    if NVIDIA_API_KEY:
+        for m in ("meta/llama-3.3-70b-instruct", "qwen/qwen2.5-72b-instruct"):
+            specs.append({
+                "id": f"nvidia:{m}",
+                "provider": "nvidia",
+                "url": "https://integrate.api.nvidia.com/v1/chat/completions",
+                "api_key": NVIDIA_API_KEY,
+                "model": m,
+                "extra_headers": {},
+            })
     if OPENROUTER_API_KEY:
         specs.append({
             "id": "openrouter:openrouter/free",
@@ -164,6 +186,7 @@ _ALL_LLM_EXHAUSTED = False
 _COVER_LOCK = threading.Lock()
 _PEXELS_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
 _PIXABAY_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
+_COMMONS_POOL_CACHE: Dict[str, List[Tuple[str, str]]] = {}
 _SEARCH_LOCK = threading.Lock()
 _LAST_SEARCH_TS = 0.0
 
@@ -1085,6 +1108,84 @@ def fetch_unique_pixabay_photo(row: Dict[str, Any], used_pixabay_ids: Set[str]) 
     return None, "", ""
 
 
+def fetch_unique_commons_photo(row: Dict[str, Any], used_commons_ids: Set[str]) -> Tuple[Optional[bytes], str, str]:
+    """100% FREE, NO API KEY REQUIRED landscape photo fallback via Wikimedia Commons API."""
+    blob = f"{row.get('subject') or ''} {row.get('titleEn') or row.get('title_en') or ''} {row.get('title') or ''}"
+    queries = ["university students science competition", "students studying classroom", "science laboratory"]
+    for pat, q_list in PEXELS_SUBJECT_QUERIES:
+        if pat.search(blob):
+            queries = q_list
+            break
+
+    wm_headers = {
+        "User-Agent": "NexUpCatalogBot/1.0 (https://nexup.tech; nexup1off@gmail.com)",
+        "Accept": "application/json",
+    }
+    for q in queries:
+        cache_key = f"wm|{q}"
+        with _COVER_LOCK:
+            pool = _COMMONS_POOL_CACHE.get(cache_key)
+        if pool is None:
+            pool = []
+            try:
+                r = requests.get(
+                    "https://commons.wikimedia.org/w/api.php",
+                    headers=wm_headers,
+                    params={
+                        "action": "query",
+                        "generator": "search",
+                        "gsrsearch": f"filetype:bitmap {q}",
+                        "gsrnamespace": 6,
+                        "gsrlimit": 30,
+                        "prop": "imageinfo",
+                        "iiprop": "url|size|mime",
+                        "iiurlwidth": 900,
+                        "format": "json",
+                    },
+                    timeout=15,
+                )
+                if r.ok:
+                    pages = ((r.json() or {}).get("query") or {}).get("pages") or {}
+                    for pid, pdata in pages.items():
+                        infos = pdata.get("imageinfo") or []
+                        if not infos:
+                            continue
+                        ii = infos[0]
+                        mime = str(ii.get("mime") or "").lower()
+                        w = int(ii.get("width") or 0)
+                        h = int(ii.get("height") or 0)
+                        thumb = str(ii.get("thumburl") or ii.get("url") or "").strip()
+                        # Keep only real landscape JPEG/PNG photos (skip portraits, tiny icons, diagrams)
+                        if mime in ("image/jpeg", "image/png") and w >= 800 and h >= 450 and (w / max(1, h)) >= 1.15 and thumb:
+                            pool.append((str(pid), thumb))
+            except Exception:
+                pass
+            with _COVER_LOCK:
+                _COMMONS_POOL_CACHE[cache_key] = pool
+
+        if not pool:
+            continue
+
+        chosen_pid = ""
+        chosen_url = ""
+        with _COVER_LOCK:
+            for pid, url in pool:
+                if pid not in used_commons_ids:
+                    used_commons_ids.add(pid)
+                    chosen_pid = pid
+                    chosen_url = url
+                    break
+        if chosen_url:
+            try:
+                ir = requests.get(chosen_url, headers=wm_headers, timeout=18)
+                if ir.ok and len(ir.content) > 15000:
+                    ctype = (ir.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+                    return ir.content, ctype, chosen_pid
+            except Exception:
+                continue
+    return None, "", ""
+
+
 def ensure_cover_for_row(
     row: Dict[str, Any],
     sb: SupabaseClient,
@@ -1092,6 +1193,7 @@ def ensure_cover_for_row(
     used_og_urls: Set[str],
     used_pexels_ids: Set[str],
     used_pixabay_ids: Optional[Set[str]] = None,
+    used_commons_ids: Optional[Set[str]] = None,
     og_hint_url: str = "",
 ) -> Optional[str]:
     """
@@ -1145,7 +1247,17 @@ def ensure_cover_for_row(
                     cover_cache[act_id] = pub_url
                     return pub_url
 
-    # Step 2: Free unique photo via Pexels API (zero duplicates!)
+    # Step 2: Free unique photo via Pixabay API (primary — instant free key, 100 req/min!)
+    if used_pixabay_ids is not None:
+        pb_bytes, pb_ctype, _ = fetch_unique_pixabay_photo(row, used_pixabay_ids)
+        if pb_bytes:
+            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_pb.jpg"
+            pub_url = sb.upload_cover_bytes(fname, pb_bytes, pb_ctype or "image/jpeg")
+            if pub_url:
+                cover_cache[act_id] = pub_url
+                return pub_url
+
+    # Step 3: Free unique photo via Pexels API (if an existing key is configured)
     px_bytes, px_ctype, _ = fetch_unique_pexels_photo(row, used_pexels_ids)
     if px_bytes:
         fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_px.jpg"
@@ -1154,12 +1266,13 @@ def ensure_cover_for_row(
             cover_cache[act_id] = pub_url
             return pub_url
 
-    # Step 3: Free unique photo via Pixabay API (optional secondary free pool)
-    if used_pixabay_ids is not None:
-        pb_bytes, pb_ctype, _ = fetch_unique_pixabay_photo(row, used_pixabay_ids)
-        if pb_bytes:
-            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + "_pb.jpg"
-            pub_url = sb.upload_cover_bytes(fname, pb_bytes, pb_ctype or "image/jpeg")
+    # Step 4: 100% Free zero-key fallback via Wikimedia Commons API (no key needed!)
+    if used_commons_ids is not None:
+        wm_bytes, wm_ctype, _ = fetch_unique_commons_photo(row, used_commons_ids)
+        if wm_bytes:
+            ext = "png" if wm_ctype == "image/png" else "jpg"
+            fname = re.sub(r"[^a-zA-Z0-9_\-]", "_", act_id)[:80] + f"_wm.{ext}"
+            pub_url = sb.upload_cover_bytes(fname, wm_bytes, wm_ctype or "image/jpeg")
             if pub_url:
                 cover_cache[act_id] = pub_url
                 return pub_url
@@ -2223,8 +2336,7 @@ def main() -> int:
     else:
         log("No LLM keys configured -> running in 100% zero-token local HTML/regex + cyclic mode!")
     log(
-        f"Free Cover sources: official og:image + "
-        f"Pexels={'ON' if PEXELS_API_KEY else 'OFF'} + Pixabay={'ON' if PIXABAY_API_KEY else 'OFF'} (Runware PAID = OFF)"
+        f"Free Cover sources: official og:image + Pixabay={'ON' if PIXABAY_API_KEY else 'OFF'} + Pexels={'ON' if PEXELS_API_KEY else 'OFF'} + Wikimedia Commons=ON (zero-key)"
     )
 
     sb = SupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
@@ -2237,6 +2349,7 @@ def main() -> int:
     used_og_urls: Set[str] = set(cache.get("used_og_urls") or [])
     used_pexels_ids: Set[str] = set(cache.get("used_pexels_ids") or [])
     used_pixabay_ids: Set[str] = set(cache.get("used_pixabay_ids") or [])
+    used_commons_ids: Set[str] = set(cache.get("used_commons_ids") or [])
 
     existing_rows = sb.fetch_all_activities()
     start_summary = summarize_catalog(existing_rows)
@@ -2278,8 +2391,7 @@ def main() -> int:
     def _run_cover_generation(limit_count: int, label: str) -> int:
         if limit_count <= 0 or not sb.storage_ready or time_budget_exceeded(reserve_minutes=3.0):
             return 0
-        if not (PEXELS_API_KEY or PIXABAY_API_KEY or og_hints_by_id):
-            return 0
+        # Wikimedia Commons + official og:image work even with 0 image API keys!
         cover_candidates: List[Dict[str, Any]] = []
         for row in existing_by_id.values():
             if not is_active_dated(row):
@@ -2303,7 +2415,7 @@ def main() -> int:
             rid = str(row.get("id") or "")
             u_key = normalize_url(str(row.get("url") or ""))
             og_hint = og_hints_by_id.get(rid) or (url_cache.get(u_key) or {}).get("og_image", "")
-            new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, used_pixabay_ids=used_pixabay_ids, og_hint_url=og_hint)
+            new_url = ensure_cover_for_row(row, sb, cover_cache, used_og_urls, used_pexels_ids, used_pixabay_ids=used_pixabay_ids, used_commons_ids=used_commons_ids, og_hint_url=og_hint)
             if not new_url:
                 return None
             with _COVER_LOCK:
@@ -2332,8 +2444,8 @@ def main() -> int:
                 log(f"[{label}] Progress: saved {total_saved}/{len(cover_batch)} covers to Supabase...")
                 cache["used_og_urls"] = sorted(used_og_urls)
                 cache["used_pexels_ids"] = sorted(used_pexels_ids)
-    cache["used_pixabay_ids"] = sorted(used_pixabay_ids)
                 cache["used_pixabay_ids"] = sorted(used_pixabay_ids)
+                cache["used_commons_ids"] = sorted(used_commons_ids)
                 save_cache(cache)
 
         return total_saved
@@ -2476,6 +2588,8 @@ def main() -> int:
 
     cache["used_og_urls"] = sorted(used_og_urls)
     cache["used_pexels_ids"] = sorted(used_pexels_ids)
+    cache["used_pixabay_ids"] = sorted(used_pixabay_ids)
+    cache["used_commons_ids"] = sorted(used_commons_ids)
     save_cache(cache)
 
     final_summary = summarize_catalog(list(existing_by_id.values()))
